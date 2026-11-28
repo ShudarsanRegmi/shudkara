@@ -15,7 +15,8 @@ import { MediaLightboxModal, type LightboxMediaItem } from './MediaLightboxModal
 import { 
   TimelineWizardModal, type DraftMediaItem, type TimelineDraftMeta,
   finalizeSuccessfulDraftUpload, loadMediaFromDb, saveFullDraftToDb, 
-  markDraftFailed, listAllDraftsFromDb, getLocalIsoString, getMediaMimeType
+  markDraftFailed, listAllDraftsFromDb, getLocalIsoString, getMediaMimeType,
+  readBlobChunk
 } from './TimelineWizardModal';
 import { TagManagerModal, type TimelineTag } from './TagManagerModal';
 import { RichTagSelector } from './RichTagSelector';
@@ -957,7 +958,7 @@ export const LifetimeLine: React.FC<LifetimeLineProps> = ({ authToken }) => {
       const startByte = chunkIdx * CHUNK_SIZE;
       const endByte = Math.min(startByte + CHUNK_SIZE - 1, size - 1);
       const chunkBlob = blob.slice(startByte, endByte + 1);
-      const chunkBytes = await chunkBlob.arrayBuffer();
+      const chunkBytes = await readBlobChunk(chunkBlob);
       const contentRange = `bytes ${startByte}-${endByte}/${size}`;
       const pct = Math.round(5 + ((chunkIdx + 1) / totalChunks) * 88);
 
@@ -2884,8 +2885,6 @@ const MomentCardBody: React.FC<MomentCardBodyProps> = ({
                     setEditNewMedia((prev) => [...prev, ...newItems]);
                   } catch (readErr) {
                     console.error('Failed reading edit snaps:', readErr);
-                  } finally {
-                    if (e.target) (e.target as HTMLInputElement).value = '';
                   }
                 }}
               />
