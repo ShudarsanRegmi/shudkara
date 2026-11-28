@@ -3,7 +3,8 @@ import {
   X, Camera, Upload, Trash2, ArrowRight, ArrowLeft, Check, Sparkles, 
   Calendar, Eye, Image as ImageIcon, Film,
   Clock, AlertCircle, ChevronLeft, ChevronRight,
-  Files, FileText, Plus, ChevronDown, GripVertical, Save, RefreshCw, Loader2
+  Files, FileText, Plus, ChevronDown, GripVertical, Save, RefreshCw, Loader2,
+  Copy
 } from 'lucide-react';
 import { 
   adToBs, bsToAd, BS_MONTHS, getAvailableBsYears, getMonthDays, 
@@ -237,11 +238,19 @@ export async function openDraftDb(): Promise<IDBDatabase> {
   });
 }
 
+export class DiagnosticUploadError extends Error {
+  public diagnostic: string;
+  constructor(message: string, diagnostic: string) {
+    super(message);
+    this.name = 'DiagnosticUploadError';
+    this.diagnostic = diagnostic;
+  }
+}
+
 /**
- * Direct-to-Drive Upload: Browser gets a signed Google Drive resumable session URL from the server,
- * then PUTs raw binary chunks directly to Google Drive — no base64, no server proxy for large files.
- * This eliminates the 1.33× base64 overhead and completely bypasses server body-size limits (HTTP 413).
- * Falls back to server-proxied base64 upload only for small images.
+ * Direct-to-Drive Upload with Full Diagnostics:
+ * Captures granular stage-by-stage diagnostics so that any mobile failure
+ * can be inspected and copied on phone via the diagnostic dialog.
  */
 export async function uploadMediaItemEagerly(
   item: DraftMediaItem,
@@ -263,22 +272,29 @@ export async function uploadMediaItemEagerly(
 
   // 1. Obtain raw Blob/File — prefer rawFile to avoid any base64 overhead
   let blob: Blob;
-  if (item.rawFile instanceof Blob) {
-    blob = item.rawFile;
-  } else if (item.base64 && item.base64.startsWith('blob:')) {
-    const res = await fetch(item.base64);
-    blob = await res.blob();
-  } else if (item.base64 && item.base64.startsWith('data:')) {
-    const res = await fetch(item.base64);
-    blob = await res.blob();
-  } else if (item.base64) {
-    const cleanBase64 = item.base64.split(';base64,').pop() || item.base64;
-    const binary = atob(cleanBase64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    blob = new Blob([bytes], { type: item.type || 'image/jpeg' });
-  } else {
-    throw new Error('No media data found to upload');
+  try {
+    if (item.rawFile instanceof Blob) {
+      blob = item.rawFile;
+    } else if (item.base64 && item.base64.startsWith('blob:')) {
+      const res = await fetch(item.base64);
+      blob = await res.blob();
+    } else if (item.base64 && item.base64.startsWith('data:')) {
+      const res = await fetch(item.base64);
+      blob = await res.blob();
+    } else if (item.base64) {
+      const cleanBase64 = item.base64.split(';base64,').pop() || item.base64;
+      const binary = atob(cleanBase64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      blob = new Blob([bytes], { type: item.type || 'image/jpeg' });
+    } else {
+      throw new Error('No media file data or blob found to upload');
+    }
+  } catch (blobErr: any) {
+    throw new DiagnosticUploadError(
+      `Blob read failed: ${blobErr.message}`,
+      `=== BLOB EXTRACTION FAILURE ===\nFile: ${item.name}\nType: ${item.type || 'unknown'}\nError: ${blobErr.message}\nStack: ${blobErr.stack || 'N/A'}`
+    );
   }
 
   const size = blob.size;
@@ -292,7 +308,6 @@ export async function uploadMediaItemEagerly(
   }
 
   // ── Small images (< 2.5 MB, non-video): legacy single-request base64 upload ──
-  // Large files and all videos: use direct-to-Drive resumable upload
   const USE_DIRECT = isVideo || size >= 2.5 * 1024 * 1024;
 
   if (!USE_DIRECT) {
@@ -307,18 +322,30 @@ export async function uploadMediaItemEagerly(
       });
     }
 
-    const res = await fetch('/api/timeline/staging-media', {
-      method: 'POST',
-      headers: authHeaders,
-      body: JSON.stringify({ name: item.name, type: mimeType, base64: base64String, thumbnailBase64: item.thumbnailBase64, size })
-    });
-
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || `Upload failed with status ${res.status}`);
+    let res: Response;
+    let resText = '';
+    try {
+      res = await fetch('/api/timeline/staging-media', {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ name: item.name, type: mimeType, base64: base64String, thumbnailBase64: item.thumbnailBase64, size })
+      });
+      resText = await res.text();
+    } catch (netErr: any) {
+      throw new DiagnosticUploadError(
+        `Failed to reach staging API: ${netErr.message}`,
+        `=== STAGING-MEDIA NETWORK FAILURE ===\nFile: ${item.name} (${size} bytes, ${mimeType})\nTarget: /api/timeline/staging-media\nOnline: ${navigator.onLine}\nError: ${netErr.message}\nStack: ${netErr.stack || 'N/A'}`
+      );
     }
 
-    const data = await res.json();
+    if (!res.ok) {
+      throw new DiagnosticUploadError(
+        `Staging upload failed: HTTP ${res.status}`,
+        `=== STAGING-MEDIA HTTP ${res.status} ===\nFile: ${item.name}\nResponse:\n${resText}`
+      );
+    }
+
+    const data = JSON.parse(resText);
     onProgress?.(100);
     return {
       googleDriveId: data.mediaItem.googleDriveId,
@@ -335,24 +362,52 @@ export async function uploadMediaItemEagerly(
   // ── Direct-to-Drive Resumable Upload ──
   // Step 1: Ask server to create a GDrive resumable session, get back a signed upload URL
   onProgress?.(3);
-  const initRes = await fetch('/api/timeline/staging-media/init-upload', {
-    method: 'POST',
-    headers: authHeaders,
-    body: JSON.stringify({ name: item.name, type: mimeType, size })
-  });
-
-  if (!initRes.ok) {
-    const err = await initRes.json().catch(() => ({}));
-    throw new Error(err.error || `Failed to initiate upload session: HTTP ${initRes.status}`);
+  let initRes: Response;
+  let initText = '';
+  try {
+    initRes = await fetch('/api/timeline/staging-media/init-upload', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ name: item.name, type: mimeType, size })
+    });
+    initText = await initRes.text();
+  } catch (initNetErr: any) {
+    throw new DiagnosticUploadError(
+      `Cannot reach server to initiate upload: ${initNetErr.message}`,
+      `=== STEP 1: INIT-UPLOAD NETWORK FAILURE ===\nFile: ${item.name} (${size} bytes, ${mimeType})\nEndpoint: /api/timeline/staging-media/init-upload\nOrigin: ${window.location.origin}\nUserAgent: ${navigator.userAgent}\nOnline: ${navigator.onLine}\nToken Present: ${Boolean(sessionToken)}\nError Name: ${initNetErr.name}\nError Message: ${initNetErr.message}\nStack: ${initNetErr.stack || 'N/A'}`
+    );
   }
 
-  const { uploadId, sessionUrl } = await initRes.json();
-  if (!sessionUrl) throw new Error('Server did not return a GDrive upload session URL');
+  if (!initRes.ok) {
+    throw new DiagnosticUploadError(
+      `Server rejected init-upload (HTTP ${initRes.status})`,
+      `=== STEP 1: INIT-UPLOAD HTTP ${initRes.status} ${initRes.statusText} ===\nFile: ${item.name} (${size} bytes, ${mimeType})\nEndpoint: /api/timeline/staging-media/init-upload\nToken: ${sessionToken ? 'valid string present' : 'MISSING (401 probable)'}\nServer Response:\n${initText}`
+    );
+  }
+
+  let uploadId = '';
+  let sessionUrl = '';
+  try {
+    const initData = JSON.parse(initText);
+    uploadId = initData.uploadId;
+    sessionUrl = initData.sessionUrl;
+  } catch (jsonErr: any) {
+    throw new DiagnosticUploadError(
+      `Server returned invalid JSON from init-upload`,
+      `=== STEP 1: INVALID JSON FROM SERVER ===\nResponse text:\n${initText}`
+    );
+  }
+
+  if (!sessionUrl) {
+    throw new DiagnosticUploadError(
+      `Server did not return a Google Drive sessionUrl`,
+      `=== STEP 1: MISSING SESSION URL ===\nServer returned:\n${initText}`
+    );
+  }
 
   // Step 2: Browser PUTs raw binary chunks directly to Google Drive (no base64, no server proxy)
   // Google Drive resumable protocol: each chunk is PUT with Content-Range header
-  // Min chunk size: 256 KB (Google requirement). We use 5 MB chunks for good performance.
-  const CHUNK_SIZE = 5 * 1024 * 1024; // 5 MB per chunk — raw binary, no overhead
+  const CHUNK_SIZE = 5 * 1024 * 1024; // 5 MB per chunk
   const totalChunks = Math.ceil(size / CHUNK_SIZE);
   let driveFileId: string | null = null;
 
@@ -360,12 +415,21 @@ export async function uploadMediaItemEagerly(
     const startByte = chunkIdx * CHUNK_SIZE;
     const endByte = Math.min(startByte + CHUNK_SIZE - 1, size - 1);
     const chunkBlob = blob.slice(startByte, endByte + 1);
-    const chunkBytes = await chunkBlob.arrayBuffer();
+    let chunkBytes: ArrayBuffer;
+    try {
+      chunkBytes = await chunkBlob.arrayBuffer();
+    } catch (sliceErr: any) {
+      throw new DiagnosticUploadError(
+        `Failed reading chunk ${chunkIdx + 1}: ${sliceErr.message}`,
+        `=== STEP 2: ARRAYBUFFER READ ERROR ===\nChunk: ${chunkIdx + 1}/${totalChunks}\nBytes: ${startByte}-${endByte}\nError: ${sliceErr.message}`
+      );
+    }
 
     const contentRange = `bytes ${startByte}-${endByte}/${size}`;
-
     let attempt = 0;
     let chunkDone = false;
+    let lastPutDiagnostic = '';
+
     while (attempt < 3 && !chunkDone) {
       attempt++;
       try {
@@ -383,17 +447,26 @@ export async function uploadMediaItemEagerly(
           chunkDone = true;
         } else if (putRes.status === 200 || putRes.status === 201) {
           // Upload complete — Google Drive returns the file metadata
-          const fileData = await putRes.json();
+          const fileData = await putRes.json().catch(() => ({}));
           driveFileId = fileData.id;
           chunkDone = true;
         } else {
           const errText = await putRes.text().catch(() => '');
-          throw new Error(`Google Drive PUT failed HTTP ${putRes.status}: ${errText}`);
+          lastPutDiagnostic = `=== STEP 2: GOOGLE DRIVE PUT HTTP ${putRes.status} (Attempt ${attempt}/3) ===\nFile: ${item.name} (${size} bytes)\nChunk: ${chunkIdx + 1}/${totalChunks} (${contentRange})\nDrive Session URL: ${sessionUrl}\nResponse Text:\n${errText}`;
         }
       } catch (putErr: any) {
-        if (attempt >= 3) throw putErr;
-        await new Promise(r => setTimeout(r, 1000 * attempt));
+        lastPutDiagnostic = `=== STEP 2: GOOGLE DRIVE PUT FETCH EXCEPTION (Attempt ${attempt}/3) ===\nFile: ${item.name} (${size} bytes)\nChunk: ${chunkIdx + 1}/${totalChunks} (${contentRange})\nDrive Session URL: ${sessionUrl}\nOrigin: ${window.location.origin}\nUserAgent: ${navigator.userAgent}\nError Name: ${putErr?.name}\nError Message: ${putErr?.message}\nError Stack: ${putErr?.stack || 'N/A'}`;
+        if (attempt < 3) {
+          await new Promise(r => setTimeout(r, 1000 * attempt));
+        }
       }
+    }
+
+    if (!chunkDone) {
+      throw new DiagnosticUploadError(
+        `Google Drive chunk ${chunkIdx + 1}/${totalChunks} failed after 3 attempts`,
+        lastPutDiagnostic || `=== STEP 2: CHUNK FAILURE ===\nChunk: ${chunkIdx + 1}/${totalChunks} (${contentRange})`
+      );
     }
 
     const progress = Math.min(95, Math.round(5 + ((chunkIdx + 1) / totalChunks) * 90));
@@ -401,27 +474,51 @@ export async function uploadMediaItemEagerly(
   }
 
   if (!driveFileId) {
-    throw new Error('Upload completed but Google Drive did not return a file ID');
+    throw new DiagnosticUploadError(
+      `Upload completed without returning Drive file ID`,
+      `=== STEP 2: MISSING FILE ID ===\nTotal chunks: ${totalChunks}\nFile: ${item.name} (${size} bytes)\nSession URL: ${sessionUrl}`
+    );
   }
 
   // Step 3: Notify server that upload is complete — server sets public permissions and returns metadata
   onProgress?.(97);
-  const finalizeRes = await fetch('/api/timeline/staging-media/finalize', {
-    method: 'POST',
-    headers: authHeaders,
-    body: JSON.stringify({
-      uploadId,
-      fileId: driveFileId,
-      thumbnailBase64: item.thumbnailBase64 || undefined
-    })
-  });
-
-  if (!finalizeRes.ok) {
-    const err = await finalizeRes.json().catch(() => ({}));
-    throw new Error(err.error || `Failed to finalize upload: HTTP ${finalizeRes.status}`);
+  let finalizeRes: Response;
+  let finalizeText = '';
+  try {
+    finalizeRes = await fetch('/api/timeline/staging-media/finalize', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        uploadId,
+        fileId: driveFileId,
+        thumbnailBase64: item.thumbnailBase64 || undefined
+      })
+    });
+    finalizeText = await finalizeRes.text();
+  } catch (finNetErr: any) {
+    throw new DiagnosticUploadError(
+      `Finalize network failure: ${finNetErr.message}`,
+      `=== STEP 3: FINALIZE NETWORK FAILURE ===\nDrive File ID: ${driveFileId}\nTarget: /api/timeline/staging-media/finalize\nError: ${finNetErr.message}\nStack: ${finNetErr.stack || 'N/A'}`
+    );
   }
 
-  const finalData = await finalizeRes.json();
+  if (!finalizeRes.ok) {
+    throw new DiagnosticUploadError(
+      `Failed to finalize upload: HTTP ${finalizeRes.status}`,
+      `=== STEP 3: FINALIZE HTTP ${finalizeRes.status} ===\nDrive File ID: ${driveFileId}\nTarget: /api/timeline/staging-media/finalize\nResponse:\n${finalizeText}`
+    );
+  }
+
+  let finalData: any;
+  try {
+    finalData = JSON.parse(finalizeText);
+  } catch {
+    throw new DiagnosticUploadError(
+      `Invalid JSON from finalize`,
+      `=== STEP 3: INVALID FINALIZE JSON ===\nResponse text:\n${finalizeText}`
+    );
+  }
+
   onProgress?.(100);
   return {
     googleDriveId: finalData.mediaItem.googleDriveId,
@@ -1158,6 +1255,15 @@ export const TimelineWizardModal: React.FC<TimelineWizardModalProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Diagnostic Upload Error Modal (temporary for inspecting & copying mobile upload errors)
+  const [errorModalItem, setErrorModalItem] = useState<{
+    fileName: string;
+    fileId?: string;
+    diagnostic: string;
+    timestamp: string;
+  } | null>(null);
+  const [copiedDiagnostic, setCopiedDiagnostic] = useState(false);
+
   // ── Real-Time Eager Upload Trigger ────────────────────────────────────
   const triggerBackgroundUpload = (mediaItem: DraftMediaItem, fileId: string) => {
     if (!mediaItem || !fileId) return;
@@ -1181,7 +1287,15 @@ export const TimelineWizardModal: React.FC<TimelineWizardModalProps> = ({
       }));
     }).catch(err => {
       console.warn(`Eager upload failed for ${mediaItem.name}:`, err);
-      setSelectedFiles(prev => prev.map(f => f.id === fileId ? { ...f, uploadStatus: 'error', uploadError: err.message || 'Upload failed' } : f));
+      const diagnostic = (err as any)?.diagnostic || (err?.stack ? `${err.message}\n\nStack:\n${err.stack}` : (err?.message || String(err)));
+      setSelectedFiles(prev => prev.map(f => f.id === fileId ? { ...f, uploadStatus: 'error', uploadError: diagnostic } : f));
+      // Automatically pop up the error dialog so user can view & copy it immediately on phone
+      setErrorModalItem({
+        fileName: mediaItem.name,
+        fileId: fileId,
+        diagnostic,
+        timestamp: new Date().toLocaleTimeString()
+      });
     });
   };
 
@@ -2148,14 +2262,32 @@ export const TimelineWizardModal: React.FC<TimelineWizardModalProps> = ({
                             </span>
                           )}
                           {file.uploadStatus === 'error' && (
-                            <button
-                              type="button"
-                              onClick={(e) => { e.stopPropagation(); if (file.id) triggerBackgroundUpload(file, file.id); }}
-                              className="px-1.5 py-0.5 bg-red-600 hover:bg-red-700 active:bg-red-800 text-white text-[9px] font-bold rounded flex items-center gap-1 shadow cursor-pointer"
-                              title={file.uploadError || 'Upload failed, tap to retry'}
-                            >
-                              <RefreshCw className="w-2.5 h-2.5" /> Retry
-                            </button>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setErrorModalItem({
+                                    fileName: file.name,
+                                    fileId: file.id,
+                                    diagnostic: file.uploadError || 'No error details recorded for this file',
+                                    timestamp: new Date().toLocaleTimeString()
+                                  });
+                                }}
+                                className="px-1.5 py-0.5 bg-amber-600 hover:bg-amber-700 active:bg-amber-800 text-white text-[9px] font-bold rounded flex items-center gap-0.5 shadow cursor-pointer animate-pulse"
+                                title="Tap to view and copy error diagnostic"
+                              >
+                                <AlertCircle className="w-2.5 h-2.5" /> Error (Copy)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); if (file.id) triggerBackgroundUpload(file, file.id); }}
+                                className="px-1.5 py-0.5 bg-red-600 hover:bg-red-700 active:bg-red-800 text-white text-[9px] font-bold rounded flex items-center gap-1 shadow cursor-pointer"
+                                title={file.uploadError || 'Upload failed, tap to retry'}
+                              >
+                                <RefreshCw className="w-2.5 h-2.5" /> Retry
+                              </button>
+                            </div>
                           )}
                           {file.type.startsWith('video/') && (
                             <span className="px-1.5 py-0.5 bg-red-600/90 text-white text-[9px] font-bold rounded uppercase">
@@ -2611,6 +2743,121 @@ export const TimelineWizardModal: React.FC<TimelineWizardModalProps> = ({
           onRefresh={refreshWizardTagPool}
           authToken={authToken}
         />
+      )}
+
+      {/* ── Temporary Mobile Diagnostic Upload Error Modal ── */}
+      {errorModalItem && (
+        <div 
+          onClick={() => setErrorModalItem(null)}
+          className="fixed inset-0 z-[9999] bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200"
+        >
+          <div 
+            onClick={e => e.stopPropagation()}
+            className="bg-slate-900 border border-red-500/40 rounded-2xl max-w-lg w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden"
+          >
+            {/* Modal Header */}
+            <div className="p-3.5 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-red-500/20 text-red-400 flex items-center justify-center shrink-0">
+                  <AlertCircle className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
+                    Upload Diagnostic Report
+                    <span className="text-[10px] font-normal text-slate-400">({errorModalItem.timestamp})</span>
+                  </h3>
+                  <p className="text-[11px] text-slate-400 truncate max-w-[220px] sm:max-w-[340px]">
+                    {errorModalItem.fileName}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setErrorModalItem(null)}
+                className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Copy Action Banner */}
+            <div className="p-3 bg-red-950/40 border-b border-red-900/40 flex items-center justify-between gap-2">
+              <span className="text-xs text-red-200 font-medium">
+                Tap to copy error report for debugging:
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const reportText = `=== SHUDKARA VIDEO UPLOAD DIAGNOSTIC ===\nFile: ${errorModalItem.fileName}\nTimestamp: ${errorModalItem.timestamp}\n\n${errorModalItem.diagnostic}`;
+                  if (navigator.clipboard && navigator.clipboard.writeText) {
+                    navigator.clipboard.writeText(reportText).catch(() => {});
+                  } else {
+                    const ta = document.createElement('textarea');
+                    ta.value = reportText;
+                    document.body.appendChild(ta);
+                    ta.select();
+                    document.execCommand('copy');
+                    document.body.removeChild(ta);
+                  }
+                  if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+                    navigator.vibrate?.(50);
+                  }
+                  setCopiedDiagnostic(true);
+                  setTimeout(() => setCopiedDiagnostic(false), 3000);
+                }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow transition active:scale-95 cursor-pointer shrink-0 ${
+                  copiedDiagnostic 
+                    ? 'bg-emerald-600 text-white' 
+                    : 'bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white'
+                }`}
+              >
+                {copiedDiagnostic ? (
+                  <>
+                    <Check className="w-4 h-4" /> Copied!
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4" /> Copy Error
+                  </>
+                )}
+              </button>
+            </div>
+
+            {/* Selectable / Scrollable Diagnostic Log Box */}
+            <div className="p-3 overflow-y-auto flex-1 font-mono text-[11px] leading-relaxed text-slate-300 bg-black/60 select-all space-y-2 max-h-[50vh]">
+              <pre className="whitespace-pre-wrap break-all select-all font-mono">
+                {errorModalItem.diagnostic}
+              </pre>
+            </div>
+
+            {/* Footer Actions */}
+            <div className="p-3 bg-slate-950 border-t border-slate-800 flex items-center justify-end gap-2">
+              {errorModalItem.fileId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fileId = errorModalItem.fileId;
+                    const f = selectedFiles.find(item => item.id === fileId);
+                    setErrorModalItem(null);
+                    if (f && fileId) {
+                      triggerBackgroundUpload(f, fileId);
+                    }
+                  }}
+                  className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 active:bg-slate-600 text-slate-200 text-xs font-bold rounded-xl flex items-center gap-1 transition"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> Retry Upload
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setErrorModalItem(null)}
+                className="px-4 py-1.5 bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold rounded-xl transition"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
     </div>
