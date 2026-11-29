@@ -16,7 +16,7 @@ import {
   TimelineWizardModal, type DraftMediaItem, type TimelineDraftMeta,
   finalizeSuccessfulDraftUpload, loadMediaFromDb, saveFullDraftToDb, 
   markDraftFailed, listAllDraftsFromDb, getLocalIsoString, getMediaMimeType,
-  readBlobChunk
+  readBlobChunk, activeMediaBlobs
 } from './TimelineWizardModal';
 import { TagManagerModal, type TimelineTag } from './TagManagerModal';
 import { RichTagSelector } from './RichTagSelector';
@@ -879,6 +879,19 @@ export const LifetimeLine: React.FC<LifetimeLineProps> = ({ authToken }) => {
   const getBlobFromDraftMedia = async (file: DraftMediaItem): Promise<Blob> => {
     if ((file as any).rawFile instanceof Blob) {
       return (file as any).rawFile;
+    }
+    const cached = file.id ? activeMediaBlobs.get(file.id) : undefined;
+    if (cached instanceof Blob) {
+      return cached;
+    }
+    if (file.base64 && file.base64.startsWith('blob:')) {
+      try {
+        const res = await fetch(file.base64);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return await res.blob();
+      } catch {
+        throw new Error(`File memory expired for "${file.name}". Please remove and re-attach it.`);
+      }
     }
     if (file.base64 && file.base64.startsWith('data:')) {
       try {
@@ -2869,12 +2882,14 @@ const MomentCardBody: React.FC<MomentCardBodyProps> = ({
                         } catch {
                           memoryBlob = file;
                         }
+                        const newItemId = `edit_media_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+                        activeMediaBlobs.set(newItemId, memoryBlob);
                         return new Promise<DraftMediaItem>((resolve, reject) => {
                           const reader = new FileReader();
                           reader.onload = (ev) => {
                             const base64 = ev.target?.result as string;
                             resolve({
-                              id: `edit_media_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+                              id: newItemId,
                               name: file.name,
                               type: getMediaMimeType(file),
                               base64,
