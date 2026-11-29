@@ -19,6 +19,8 @@ import {
   Users,
   ChevronRight,
   ChevronLeft,
+  ChevronDown,
+  ChevronUp,
   Paperclip,
   History,
   Sparkles,
@@ -27,6 +29,7 @@ import {
   Printer,
   Search,
   FileText,
+  FileCheck,
   CheckCircle2,
   AlertCircle,
   Upload,
@@ -52,8 +55,11 @@ import {
   Award,
   Stethoscope,
   Activity,
-  FolderArchive
+  FolderArchive,
+  Folder,
+  School
 } from 'lucide-react';
+import { viewImageAsPdf, downloadImageAsPdf } from '../utils/pdfExport';
 
 import {
   generateDEK,
@@ -416,9 +422,8 @@ const ZoomPanImageViewer: React.FC<ZoomPanImageViewerProps> = ({
   isPdf
 }) => {
   const isPdfFile = Boolean(
-    isPdf ||
-    mimeType === 'application/pdf' ||
-    (src && (src.includes('application/pdf') || src.toLowerCase().endsWith('.pdf')))
+    (isPdf || mimeType === 'application/pdf') &&
+    !mimeType?.startsWith('image/')
   );
 
   const [zoom, setZoom] = useState<number>(1);
@@ -503,6 +508,28 @@ const ZoomPanImageViewer: React.FC<ZoomPanImageViewerProps> = ({
           )}
           {!isPdfFile && (
             <>
+              {src && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => viewImageAsPdf(src, label || alt)}
+                    className="px-2.5 py-1 text-slate-300 hover:text-white hover:bg-white/10 rounded-xl transition cursor-pointer flex items-center gap-1.5 text-xs font-bold"
+                    title="View formatted PDF in new tab"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-rose-400" />
+                    <span className="hidden sm:inline">View PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => downloadImageAsPdf(src, `${label || 'document'}.pdf`)}
+                    className="px-2.5 py-1 text-slate-300 hover:text-white hover:bg-white/10 rounded-xl transition cursor-pointer flex items-center gap-1.5 text-xs font-bold"
+                    title="Download formatted A4 PDF"
+                  >
+                    <Download className="w-3.5 h-3.5 text-emerald-400" />
+                    <span className="hidden sm:inline">PDF</span>
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 onClick={() => setZoom((prev) => Math.min(prev + 0.25, 5))}
@@ -704,6 +731,7 @@ const DownloadModal: React.FC<DownloadModalProps> = ({
   }, [activeEdition]);
 
   const [selectedFace, setSelectedFace] = useState<string>('both');
+  const [downloadFormat, setDownloadFormat] = useState<'original' | 'pdf'>('original');
 
   // Keep selectedFace valid when edition switches
   useEffect(() => {
@@ -774,16 +802,30 @@ const DownloadModal: React.FC<DownloadModalProps> = ({
           throw new Error(`Failed to decrypt image data for ${slot.label || slot.slot}`);
         }
 
-        const a = document.createElement('a');
-        a.href = url;
         const safeTitle = doc.title.replace(/[^a-zA-Z0-9_-]/g, '_');
         const safeEdition = activeEdition.label.replace(/[^a-zA-Z0-9_-]/g, '_');
         const safeSlot = slot.slot;
-        const ext = activeEdition.fileFormat || 'jpg';
-        a.download = `${safeTitle}_${safeEdition}_${safeSlot}.${ext}`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
+
+        if (downloadFormat === 'pdf' || slot.mimeType === 'application/pdf') {
+          if (slot.mimeType === 'application/pdf') {
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `${safeTitle}_${safeEdition}_${safeSlot}.pdf`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+          } else {
+            await downloadImageAsPdf(url, `${safeTitle}_${safeEdition}_${safeSlot}.pdf`);
+          }
+        } else {
+          const a = document.createElement('a');
+          a.href = url;
+          const ext = activeEdition.fileFormat || (slot.mimeType?.includes('png') ? 'png' : 'jpg');
+          a.download = `${safeTitle}_${safeEdition}_${safeSlot}.${ext}`;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+        }
 
         // Slight delay between multiple file downloads
         if (targetSlots.length > 1 && i < targetSlots.length - 1) {
@@ -898,6 +940,45 @@ const DownloadModal: React.FC<DownloadModalProps> = ({
             </div>
           )}
 
+          {/* 3. Output Format Selection */}
+          <div className="space-y-1.5 pt-2">
+            <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider">
+              3. Download As
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setDownloadFormat('original')}
+                className={`p-3 rounded-2xl border text-left transition flex items-center gap-2 cursor-pointer ${
+                  downloadFormat === 'original'
+                    ? 'bg-amber-50/80 border-amber-400 ring-2 ring-amber-200'
+                    : 'bg-slate-50 border-slate-200 hover:bg-slate-100/70'
+                }`}
+              >
+                <Layers className={`w-4 h-4 shrink-0 ${downloadFormat === 'original' ? 'text-amber-600' : 'text-slate-400'}`} />
+                <div>
+                  <span className="text-xs font-bold text-slate-900 block">Original Scan</span>
+                  <span className="text-[10px] text-slate-500">Image ({activeEdition.fileFormat.toUpperCase()})</span>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDownloadFormat('pdf')}
+                className={`p-3 rounded-2xl border text-left transition flex items-center gap-2 cursor-pointer ${
+                  downloadFormat === 'pdf'
+                    ? 'bg-amber-50/80 border-amber-400 ring-2 ring-amber-200'
+                    : 'bg-slate-50 border-slate-200 hover:bg-slate-100/70'
+                }`}
+              >
+                <FileText className={`w-4 h-4 shrink-0 ${downloadFormat === 'pdf' ? 'text-rose-600' : 'text-slate-400'}`} />
+                <div>
+                  <span className="text-xs font-bold text-slate-900 block">Compiled PDF</span>
+                  <span className="text-[10px] text-slate-500">A4 Printable Sheet (.pdf)</span>
+                </div>
+              </button>
+            </div>
+          </div>
+
           {/* Zero-Knowledge Security Notice */}
           <div className="p-3 bg-slate-50 border border-slate-200 rounded-2xl flex items-center gap-2.5 text-[11px] text-slate-600">
             <Fingerprint className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -970,6 +1051,12 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
   const [watermarkDoc, setWatermarkDoc] = useState<VaultDocument | null>(null);
   const [downloadingDoc, setDownloadingDoc] = useState<VaultDocument | null>(null);
   const [isAddDocOpen, setIsAddDocOpen] = useState<boolean>(false);
+  const [addDocPrefill, setAddDocPrefill] = useState<AddDocumentPrefill | null>(null);
+  const [expandedMilestones, setExpandedMilestones] = useState<Record<string, boolean>>({
+    class_10: true,
+    class_12: true,
+    higher_ed: true
+  });
   const [isAddPersonOpen, setIsAddPersonOpen] = useState<boolean>(false);
   const [isFamilySummaryOpen, setIsFamilySummaryOpen] = useState<boolean>(false);
 
@@ -989,7 +1076,8 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
   const [unlockError, setUnlockError] = useState<string | null>(null);
   const [isUnlocking, setIsUnlocking] = useState<boolean>(false);
   const [passkeyNotice, setPasskeyNotice] = useState<string | null>(null);
-  const resolvingBlobsRef = useRef<Set<string>>(new Set());
+  const inFlightResolutionsRef = useRef<Map<string, Promise<string | null>>>(new Map());
+  const [decryptionErrors, setDecryptionErrors] = useState<Record<string, string>>({});
 
   // ── Ephemeral Clipboard Wiper State ──────────────────────────────────────────
   const [clipboardNotice, setClipboardNotice] = useState<{ text: string; secondsLeft: number } | null>(null);
@@ -1136,67 +1224,89 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
 
   // ── Progressive Media Slot Decryptor (RAM -> IndexedDB -> Remote Blob API -> RAM) ───
   const resolveMediaPreview = useCallback(
-    async (m: DocumentMediaSlot, mvk: CryptoKey): Promise<string | null> => {
+    async (m: DocumentMediaSlot, mvk: CryptoKey, docId?: string): Promise<string | null> => {
       if (m.previewUrl) return m.previewUrl;
-      if (!m.dekEnvelope || !m.ivBase64) return null;
+      const { dekEnvelope, ivBase64 } = m;
+      if (!dekEnvelope || !ivBase64) return null;
 
-      const blobKey = m.blobUuid || m.slot;
-      if (resolvingBlobsRef.current.has(blobKey)) {
-        return null;
+      const blobKey = m.blobUuid || `${docId || 'doc'}_${m.slot}_${m.pageNumber || 0}_${m.label}`;
+      if (inFlightResolutionsRef.current.has(blobKey)) {
+        return inFlightResolutionsRef.current.get(blobKey)!;
       }
-      resolvingBlobsRef.current.add(blobKey);
 
-      try {
-        let cipherB64 = m.ciphertextBase64;
+      const promise = (async (): Promise<string | null> => {
+        try {
+          let cipherB64 = m.ciphertextBase64;
 
-        // 1. Check local IndexedDB cache if not directly in slot
-        if (!cipherB64 && m.blobUuid) {
-          cipherB64 = (await idbGetEncryptedBlob(m.blobUuid)) || undefined;
-        }
-
-        // 2. Fetch from remote blob storage (Google Drive / API) if still missing
-        if (!cipherB64 && m.blobUuid && effectiveAuthToken) {
-          try {
-            const res = await fetch(`/api/vault/blob/${m.blobUuid}`, {
-              headers: { 'X-Session-Token': effectiveAuthToken }
-            });
-            if (res.ok) {
-              const data = await res.json();
-              if (data && typeof data.ciphertextBase64 === 'string') {
-                cipherB64 = data.ciphertextBase64;
-                // Cache into IndexedDB for instant offline & future renders
-                await idbSaveEncryptedBlob(m.blobUuid, data.ciphertextBase64);
-              }
-            }
-          } catch (netErr) {
-            console.warn('[Vault] Blob network fetch error:', netErr);
+          // 1. Check local IndexedDB cache if not directly in slot
+          if (!cipherB64 && m.blobUuid) {
+            cipherB64 = (await idbGetEncryptedBlob(m.blobUuid)) || undefined;
           }
-        }
 
-        if (!cipherB64) {
-          resolvingBlobsRef.current.delete(blobKey);
+          // 2. Fetch from remote blob storage (Google Drive / API) if still missing
+          if (!cipherB64 && m.blobUuid && effectiveAuthToken) {
+            try {
+              const res = await fetch(`/api/vault/blob/${m.blobUuid}`, {
+                headers: { 'X-Session-Token': effectiveAuthToken }
+              });
+              if (res.ok) {
+                const data = await res.json();
+                if (data && typeof data.ciphertextBase64 === 'string') {
+                  cipherB64 = data.ciphertextBase64;
+                  // Cache into IndexedDB for instant offline & future renders
+                  await idbSaveEncryptedBlob(m.blobUuid, data.ciphertextBase64);
+                }
+              } else if (res.status === 404) {
+                console.warn('[Vault] Blob not found in cloud storage:', m.blobUuid);
+              }
+            } catch (netErr) {
+              console.warn('[Vault] Blob network fetch error:', netErr);
+            }
+          }
+
+          if (!cipherB64) {
+            setDecryptionErrors((prev) => ({
+              ...prev,
+              [blobKey]: 'Encrypted file is offline or not yet synchronized.'
+            }));
+            return null;
+          }
+
+          // Ensure cached in IndexedDB
+          if (m.blobUuid && cipherB64) {
+            idbSaveEncryptedBlob(m.blobUuid, cipherB64).catch(() => {});
+          }
+
+          // 3. Client-side envelope unwrap & AES-256-GCM decrypt
+          const dek = await unwrapDEK(dekEnvelope, mvk);
+          const cipherBytes = base64ToArrayBuffer(cipherB64);
+          const ivBytes = base64ToArrayBuffer(ivBase64);
+          const decryptedBlob = await decryptBlob(cipherBytes, ivBytes, dek, m.mimeType);
+          const objectUrl = URL.createObjectURL(decryptedBlob);
+          m.previewUrl = objectUrl;
+
+          // Clear any error state for this blob
+          setDecryptionErrors((prev) => {
+            const next = { ...prev };
+            delete next[blobKey];
+            return next;
+          });
+
+          return objectUrl;
+        } catch (err: any) {
+          console.warn('[Vault] Failed to decrypt media slot:', m.label, err);
+          setDecryptionErrors((prev) => ({
+            ...prev,
+            [blobKey]: err.message || 'Decryption failed on this device.'
+          }));
           return null;
+        } finally {
+          inFlightResolutionsRef.current.delete(blobKey);
         }
+      })();
 
-        // Ensure cached in IndexedDB
-        if (m.blobUuid && cipherB64) {
-          idbSaveEncryptedBlob(m.blobUuid, cipherB64).catch(() => {});
-        }
-
-        // 3. Client-side envelope unwrap & AES-256-GCM decrypt
-        const dek = await unwrapDEK(m.dekEnvelope, mvk);
-        const cipherBytes = base64ToArrayBuffer(cipherB64);
-        const ivBytes = base64ToArrayBuffer(m.ivBase64);
-        const decryptedBlob = await decryptBlob(cipherBytes, ivBytes, dek, m.mimeType);
-        const objectUrl = URL.createObjectURL(decryptedBlob);
-        m.previewUrl = objectUrl;
-        resolvingBlobsRef.current.delete(blobKey);
-        return objectUrl;
-      } catch (err) {
-        resolvingBlobsRef.current.delete(blobKey);
-        console.warn('[Vault] Failed to decrypt media slot:', m.label, err);
-        return null;
-      }
+      inFlightResolutionsRef.current.set(blobKey, promise);
+      return promise;
     },
     [effectiveAuthToken]
   );
@@ -1676,7 +1786,7 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
         activeEd && activeEd.media.length > 0 ? activeEd.media : doc.media;
       mediaList.forEach((m) => {
         if (!m.previewUrl) {
-          resolveMediaPreview(m, masterVaultKey).then((url) => {
+          resolveMediaPreview(m, masterVaultKey, doc.id).then((url) => {
             if (url) setMediaVersion((v) => v + 1);
           });
         }
@@ -1691,7 +1801,7 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
     viewingDoc.editions?.forEach((e) => e.media.forEach((m) => allDocSlots.push(m)));
     allDocSlots.forEach((m) => {
       if (!m.previewUrl) {
-        resolveMediaPreview(m, masterVaultKey).then((url) => {
+        resolveMediaPreview(m, masterVaultKey, viewingDoc.id).then((url) => {
           if (url) setMediaVersion((v) => v + 1);
         });
       }
@@ -2719,6 +2829,7 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
               const activeEdition = !isOriginalActive ? doc.editions?.find((e) => e.id === activeEditionId) : undefined;
               const currentLayoutMode = activeEdition ? activeEdition.formatType : doc.layoutMode;
               const currentMedia = activeEdition ? activeEdition.media : doc.media;
+              const effectiveLayoutMode = (currentMedia.length === 1 && (currentMedia[0]?.mimeType?.startsWith('image/') || !currentMedia[0]?.mimeType)) ? 'front_only' : currentLayoutMode;
               const frontMedia = currentMedia.find((m) => m.slot === 'front' || m.slot === 'combined' || m.slot === 'page');
               const backMedia = currentMedia.find((m) => m.slot === 'back');
               const sem = inferSemanticMetadata(doc);
@@ -2863,7 +2974,7 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
 
                   {/* Card Media Viewport */}
                   <div className="p-4 flex-1 flex flex-col items-center justify-center bg-slate-50/50">
-                    {currentLayoutMode === 'front_back_separate' ? (
+                    {effectiveLayoutMode === 'front_back_separate' ? (
                       // 3D FLIP CARD VIEW
                       <div
                         className="w-full relative cursor-pointer"
@@ -2891,10 +3002,36 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
                             ) : (
                               <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 text-xs space-y-1 p-4 text-center">
                                 {frontMedia?.blobUuid ? (
-                                  <>
-                                    <RefreshCw className="w-6 h-6 animate-spin text-amber-600/80 mb-1" />
-                                    <span className="text-[11px] font-semibold text-slate-600">Decrypting on Device...</span>
-                                  </>
+                                  decryptionErrors[frontMedia.blobUuid] ? (
+                                    <div className="flex flex-col items-center justify-center p-2 text-center space-y-1">
+                                      <AlertCircle className="w-5 h-5 text-amber-500 mb-0.5" />
+                                      <span className="text-[10px] text-slate-500 line-clamp-1">{decryptionErrors[frontMedia.blobUuid]}</span>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          if (masterVaultKey && frontMedia) {
+                                            setDecryptionErrors((prev) => {
+                                              const next = { ...prev };
+                                              delete next[frontMedia.blobUuid!];
+                                              return next;
+                                            });
+                                            resolveMediaPreview(frontMedia, masterVaultKey, doc.id).then((url) => {
+                                              if (url) setMediaVersion((v) => v + 1);
+                                            });
+                                          }
+                                        }}
+                                        className="px-2 py-0.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-md text-[10px] font-bold flex items-center gap-1 transition cursor-pointer"
+                                      >
+                                        <RefreshCw className="w-2.5 h-2.5" /> Retry Decrypt
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <>
+                                      <RefreshCw className="w-6 h-6 animate-spin text-amber-600/80 mb-1" />
+                                      <span className="text-[11px] font-semibold text-slate-600">Decrypting on Device...</span>
+                                    </>
+                                  )
                                 ) : (
                                   <>
                                     <FileText className="w-8 h-8 text-slate-300" />
@@ -2928,10 +3065,36 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
                             ) : (
                               <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 text-xs space-y-1 p-4 text-center">
                                 {backMedia?.blobUuid ? (
-                                  <>
-                                    <RefreshCw className="w-6 h-6 animate-spin text-amber-600/80 mb-1" />
-                                    <span className="text-[11px] font-semibold text-slate-600">Decrypting on Device...</span>
-                                  </>
+                                  decryptionErrors[backMedia.blobUuid] ? (
+                                    <div className="flex flex-col items-center justify-center p-2 text-center space-y-1">
+                                      <AlertCircle className="w-5 h-5 text-amber-500 mb-0.5" />
+                                      <span className="text-[10px] text-slate-500 line-clamp-1">{decryptionErrors[backMedia.blobUuid]}</span>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          if (masterVaultKey && backMedia) {
+                                            setDecryptionErrors((prev) => {
+                                              const next = { ...prev };
+                                              delete next[backMedia.blobUuid!];
+                                              return next;
+                                            });
+                                            resolveMediaPreview(backMedia, masterVaultKey, doc.id).then((url) => {
+                                              if (url) setMediaVersion((v) => v + 1);
+                                            });
+                                          }
+                                        }}
+                                        className="px-2 py-0.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-md text-[10px] font-bold flex items-center gap-1 transition cursor-pointer"
+                                      >
+                                        <RefreshCw className="w-2.5 h-2.5" /> Retry Decrypt
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <>
+                                      <RefreshCw className="w-6 h-6 animate-spin text-amber-600/80 mb-1" />
+                                      <span className="text-[11px] font-semibold text-slate-600">Decrypting on Device...</span>
+                                    </>
+                                  )
                                 ) : (
                                   <>
                                     <FileText className="w-8 h-8 text-slate-300" />
@@ -2948,7 +3111,7 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
                           </div>
                         </div>
                       </div>
-                    ) : currentLayoutMode === 'front_back_combined' ? (
+                    ) : effectiveLayoutMode === 'front_back_combined' ? (
                       // COMBINED STITCHED VIEW
                       <div className="w-full h-[210px] rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-white relative flex items-center justify-center">
                         {frontMedia?.previewUrl ? (
@@ -2960,10 +3123,36 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
                         ) : (
                           <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 text-xs space-y-1">
                             {frontMedia?.blobUuid ? (
-                              <>
-                                <RefreshCw className="w-6 h-6 animate-spin text-amber-600/80 mb-1" />
-                                <span className="text-[11px] font-semibold text-slate-600">Decrypting on Device...</span>
-                              </>
+                              decryptionErrors[frontMedia.blobUuid] ? (
+                                <div className="flex flex-col items-center justify-center p-2 text-center space-y-1">
+                                  <AlertCircle className="w-5 h-5 text-amber-500 mb-0.5" />
+                                  <span className="text-[10px] text-slate-500 line-clamp-1">{decryptionErrors[frontMedia.blobUuid]}</span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (masterVaultKey && frontMedia) {
+                                        setDecryptionErrors((prev) => {
+                                          const next = { ...prev };
+                                          delete next[frontMedia.blobUuid!];
+                                          return next;
+                                        });
+                                        resolveMediaPreview(frontMedia, masterVaultKey, doc.id).then((url) => {
+                                          if (url) setMediaVersion((v) => v + 1);
+                                        });
+                                      }
+                                    }}
+                                    className="px-2 py-0.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-md text-[10px] font-bold flex items-center gap-1 transition cursor-pointer"
+                                  >
+                                    <RefreshCw className="w-2.5 h-2.5" /> Retry Decrypt
+                                  </button>
+                                </div>
+                              ) : (
+                                <>
+                                  <RefreshCw className="w-6 h-6 animate-spin text-amber-600/80 mb-1" />
+                                  <span className="text-[11px] font-semibold text-slate-600">Decrypting on Device...</span>
+                                </>
+                              )
                             ) : (
                               <>
                                 <FileText className="w-8 h-8 text-slate-300" />
@@ -2976,7 +3165,7 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
                           Stitched Front &amp; Back
                         </div>
                       </div>
-                    ) : currentLayoutMode === 'multi_page_dossier' || frontMedia?.mimeType === 'application/pdf' ? (
+                    ) : effectiveLayoutMode === 'multi_page_dossier' || frontMedia?.mimeType === 'application/pdf' ? (
                       // MULTI-PAGE DOSSIER / PDF VIEW
                       <div
                         onClick={() => setViewingDoc(doc)}
@@ -3014,7 +3203,7 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
                         </div>
                       </div>
                     ) : (
-                      // FRONT ONLY VIEW
+                      // FRONT ONLY VIEW (Single Sheet)
                       <div className="w-full h-[210px] rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-white relative flex items-center justify-center">
                         {frontMedia?.previewUrl ? (
                           <img
@@ -3025,10 +3214,36 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
                         ) : (
                           <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 text-xs space-y-1">
                             {frontMedia?.blobUuid ? (
-                              <>
-                                <RefreshCw className="w-6 h-6 animate-spin text-amber-600/80 mb-1" />
-                                <span className="text-[11px] font-semibold text-slate-600">Decrypting on Device...</span>
-                              </>
+                              decryptionErrors[frontMedia.blobUuid] ? (
+                                <div className="flex flex-col items-center justify-center p-3 text-center space-y-1.5">
+                                  <AlertCircle className="w-5 h-5 text-amber-500 mb-0.5" />
+                                  <span className="text-[10px] text-slate-500 line-clamp-1">{decryptionErrors[frontMedia.blobUuid]}</span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (masterVaultKey && frontMedia) {
+                                        setDecryptionErrors((prev) => {
+                                          const next = { ...prev };
+                                          delete next[frontMedia.blobUuid!];
+                                          return next;
+                                        });
+                                        resolveMediaPreview(frontMedia, masterVaultKey, doc.id).then((url) => {
+                                          if (url) setMediaVersion((v) => v + 1);
+                                        });
+                                      }
+                                    }}
+                                    className="px-2 py-0.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-md text-[10px] font-bold flex items-center gap-1 transition cursor-pointer"
+                                  >
+                                    <RefreshCw className="w-2.5 h-2.5" /> Retry Decrypt
+                                  </button>
+                                </div>
+                              ) : (
+                                <>
+                                  <RefreshCw className="w-6 h-6 animate-spin text-amber-600/80 mb-1" />
+                                  <span className="text-[11px] font-semibold text-slate-600">Decrypting on Device...</span>
+                                </>
+                              )
                             ) : (
                               <>
                                 <FileText className="w-8 h-8 text-slate-300" />
@@ -3154,6 +3369,25 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
                         <Eye className="w-4 h-4 text-slate-700" />
                       </button>
 
+                      {frontMedia?.previewUrl && (() => {
+                        const pUrl = frontMedia.previewUrl;
+                        return (
+                          <button
+                            onClick={() => {
+                              if (frontMedia?.mimeType === 'application/pdf') {
+                                window.open(pUrl, '_blank');
+                              } else {
+                                viewImageAsPdf(pUrl, doc.title);
+                              }
+                            }}
+                            className="p-2 bg-white hover:bg-rose-50 text-rose-700 border border-slate-200 hover:border-rose-200 rounded-xl transition shadow-2xs hover:shadow-xs cursor-pointer"
+                            title="View / Open as Formatted PDF"
+                          >
+                            <FileText className="w-4 h-4 text-rose-600" />
+                          </button>
+                        );
+                      })()}
+
                       <button
                         onClick={() => setWatermarkDoc(doc)}
                         className="p-2 bg-white hover:bg-blue-50 text-blue-700 border border-slate-200 hover:border-blue-200 rounded-xl transition shadow-2xs hover:shadow-xs"
@@ -3212,84 +3446,613 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
               </button>
             );
 
-            // ── ACADEMIC CATEGORY SEMANTIC SUBSECTIONS ───────────────────────
+            // ── ACADEMIC CATEGORY SEMANTIC SUBSECTIONS WITH MILESTONE FOLDERS ──
             if (selectedCategory === 'academic') {
-              const higherEd = filteredDocuments.filter(d => inferSemanticMetadata(d).academicTier === 'higher_ed');
-              const milestone = filteredDocuments.filter(d => inferSemanticMetadata(d).academicTier === 'milestone_school');
-              const achievements = filteredDocuments.filter(d => inferSemanticMetadata(d).academicTier === 'achievement');
-              const foundational = filteredDocuments.filter(d => inferSemanticMetadata(d).academicTier === 'foundational_school');
+              const higherEd = filteredDocuments.filter((d) => inferSemanticMetadata(d).academicTier === 'higher_ed');
+              const milestoneDocs = filteredDocuments.filter((d) => inferSemanticMetadata(d).academicTier === 'milestone_school');
+              const achievements = filteredDocuments.filter((d) => inferSemanticMetadata(d).academicTier === 'achievement');
+              const foundational = filteredDocuments.filter((d) => inferSemanticMetadata(d).academicTier === 'foundational_school');
+
+              const class10Docs = milestoneDocs.filter((d) => {
+                const s = inferSemanticMetadata(d);
+                const t = d.title.toLowerCase();
+                return Boolean(
+                  s.academicClass?.includes('10') ||
+                  t.includes('10') ||
+                  t.includes('see') ||
+                  t.includes('slc') ||
+                  t.includes('matric')
+                );
+              });
+
+              const class12Docs = milestoneDocs.filter((d) => {
+                const s = inferSemanticMetadata(d);
+                const t = d.title.toLowerCase();
+                return (
+                  !class10Docs.some((c) => c.id === d.id) &&
+                  Boolean(
+                    s.academicClass?.includes('12') ||
+                    t.includes('12') ||
+                    t.includes('+2') ||
+                    t.includes('intermediate') ||
+                    t.includes('hseb')
+                  )
+                );
+              });
+
+              const otherMilestones = milestoneDocs.filter(
+                (d) => !class10Docs.some((c) => c.id === d.id) && !class12Docs.some((c) => c.id === d.id)
+              );
+
+              const renderMilestoneFolder = (
+                folderId: 'class_10' | 'class_12',
+                folderTitle: string,
+                folderSubtitle: string,
+                milestoneClass: string,
+                docs: VaultDocument[],
+                defaultBoard: string
+              ) => {
+                const isExpanded = expandedMilestones[folderId] ?? true;
+
+                // Derive aggregated shared milestone metadata
+                const folderSchool = docs.find((d) => inferSemanticMetadata(d).institutionName)?.semanticMetadata?.institutionName || '';
+                const folderBoard = docs.find((d) => inferSemanticMetadata(d).boardOrUniversity)?.semanticMetadata?.boardOrUniversity || defaultBoard;
+                const folderRoll = docs.find((d) => inferSemanticMetadata(d).rollOrSymbolNumber)?.semanticMetadata?.rollOrSymbolNumber || docs.find((d) => d.documentNumber)?.documentNumber || '';
+                const folderGpa = docs.find((d) => inferSemanticMetadata(d).gpaOrScore)?.semanticMetadata?.gpaOrScore || '';
+                const folderYear = docs.find((d) => inferSemanticMetadata(d).semesterOrYear)?.semanticMetadata?.semesterOrYear || docs.find((d) => d.issuedDate)?.issuedDate || '';
+
+                const standardSlots = [
+                  {
+                    key: 'gradesheet',
+                    label: 'Grade Sheet / Marksheet',
+                    desc: 'Official subject-wise marks, grades & GPA sheet',
+                    icon: Award,
+                    matches: (d: VaultDocument, s: SemanticMetadata) =>
+                      s.academicDocType === 'gradesheet' ||
+                      s.academicDocType === 'transcript' ||
+                      d.title.toLowerCase().includes('marksheet') ||
+                      d.title.toLowerCase().includes('gradesheet') ||
+                      d.title.toLowerCase().includes('result') ||
+                      d.title.toLowerCase().includes('score')
+                  },
+                  {
+                    key: 'character_certificate',
+                    label: 'Character Certificate',
+                    desc: 'Institutional conduct and character verification certificate',
+                    icon: CheckCircle2,
+                    matches: (d: VaultDocument, s: SemanticMetadata) =>
+                      s.academicDocType === 'character_certificate' ||
+                      d.title.toLowerCase().includes('character')
+                  },
+                  {
+                    key: 'provisional_certificate',
+                    label: 'Provisional / Passing Certificate',
+                    desc: 'Board passing certificate or provisional graduation document',
+                    icon: FileCheck,
+                    matches: (d: VaultDocument, s: SemanticMetadata) =>
+                      s.academicDocType === 'provisional_certificate' ||
+                      d.title.toLowerCase().includes('provisional') ||
+                      d.title.toLowerCase().includes('passing')
+                  },
+                  {
+                    key: 'migration_certificate',
+                    label: 'Migration Certificate',
+                    desc: 'Official board transfer & migration certificate',
+                    icon: FileText,
+                    matches: (d: VaultDocument, s: SemanticMetadata) =>
+                      s.academicDocType === 'migration_certificate' ||
+                      d.title.toLowerCase().includes('migration')
+                  },
+                  {
+                    key: 'admit_card',
+                    label: 'Admit Card / Hall Ticket',
+                    desc: 'Board examination registration & symbol admit card',
+                    icon: CreditCard,
+                    matches: (d: VaultDocument, s: SemanticMetadata) =>
+                      s.academicDocType === 'admit_card' ||
+                      d.title.toLowerCase().includes('admit') ||
+                      d.title.toLowerCase().includes('hall ticket')
+                  }
+                ];
+
+                // Map docs to slots
+                const usedDocIds = new Set<string>();
+                const slotElements = standardSlots.map((slot) => {
+                  const matchedDoc = docs.find((d) => !usedDocIds.has(d.id) && slot.matches(d, inferSemanticMetadata(d)));
+                  if (matchedDoc) {
+                    usedDocIds.add(matchedDoc.id);
+                    return <div key={matchedDoc.id}>{renderCard(matchedDoc)}</div>;
+                  }
+
+                  // Empty Slot Placeholder
+                  return (
+                    <div
+                      key={slot.key}
+                      onClick={() => {
+                        setAddDocPrefill({
+                          category: 'academic',
+                          academicTier: 'milestone_school',
+                          milestoneClass: milestoneClass,
+                          academicDocType: slot.key,
+                          title: `${milestoneClass} - ${slot.label}`,
+                          schoolName: folderSchool,
+                          universityOrBoard: folderBoard,
+                          rollOrSymbolNumber: folderRoll,
+                          gpaOrScore: folderGpa,
+                          documentNumber: folderRoll,
+                          layoutMode: 'front_only',
+                          personId: selectedPersonId && selectedPersonId !== 'all' ? selectedPersonId : undefined,
+                          country: selectedCountry && selectedCountry !== 'all' ? selectedCountry : undefined
+                        });
+                        setIsAddDocOpen(true);
+                      }}
+                      className="border-2 border-dashed border-slate-200 hover:border-blue-400 bg-slate-50/70 hover:bg-blue-50/30 rounded-3xl p-5 flex flex-col justify-between items-center text-center group cursor-pointer transition-all duration-200 min-h-[260px] shadow-2xs hover:shadow-xs"
+                    >
+                      <div className="w-full flex items-center justify-between text-[10px] font-bold text-slate-400">
+                        <span className="uppercase tracking-wider">Standard Slot</span>
+                        <span className="px-2 py-0.5 rounded-full bg-slate-200/80 text-slate-600 font-mono">Pending</span>
+                      </div>
+
+                      <div className="my-auto flex flex-col items-center py-4">
+                        <div className="w-12 h-12 rounded-2xl bg-white border border-slate-200 group-hover:border-blue-300 group-hover:bg-blue-50 text-slate-400 group-hover:text-blue-600 flex items-center justify-center mb-3 transition shadow-2xs">
+                          <slot.icon className="w-6 h-6" />
+                        </div>
+                        <h4 className="text-xs font-bold text-slate-900 group-hover:text-blue-900 transition">
+                          + Add {slot.label}
+                        </h4>
+                        <p className="text-[11px] text-slate-400 mt-1 max-w-[210px] leading-tight">
+                          {slot.desc}
+                        </p>
+                      </div>
+
+                      <div className="w-full pt-3 border-t border-slate-200/60 flex items-center justify-center text-xs font-bold text-blue-600 group-hover:text-blue-700">
+                        <Plus className="w-3.5 h-3.5 mr-1" />
+                        <span>Upload Credential</span>
+                      </div>
+                    </div>
+                  );
+                });
+
+                // Unconsumed docs in this milestone
+                const unconsumedDocs = docs.filter((d) => !usedDocIds.has(d.id));
+
+                return (
+                  <div key={folderId} className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-sm space-y-0">
+                    {/* Folder Header Ribbon */}
+                    <div className="p-5 bg-gradient-to-r from-blue-50/70 via-white to-slate-50 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                      <div className="flex items-start gap-3.5">
+                        <div className="w-11 h-11 rounded-2xl bg-blue-600 text-white flex items-center justify-center shadow-md shrink-0 mt-0.5">
+                          <Folder className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h3 className="text-base font-bold text-slate-900 serif-heading flex items-center gap-2">
+                              {folderTitle}
+                            </h3>
+                            <span className="px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-900 border border-blue-200 text-[10px] font-bold font-mono">
+                              {docs.length} Document{docs.length === 1 ? '' : 's'}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-500 mt-0.5">{folderSubtitle}</p>
+
+                          {/* Aggregated Shared Folder Info Pills */}
+                          <div className="flex items-center gap-2 flex-wrap mt-2.5">
+                            {folderSchool ? (
+                              <span className="px-2.5 py-1 rounded-xl bg-white border border-slate-200 text-[11px] font-medium text-slate-700 flex items-center gap-1 shadow-2xs">
+                                <School className="w-3.5 h-3.5 text-blue-600" />
+                                <span className="font-bold">School:</span> {folderSchool}
+                              </span>
+                            ) : (
+                              <span className="px-2.5 py-1 rounded-xl bg-white/60 border border-dashed border-slate-200 text-[11px] text-slate-400">
+                                School: Not specified
+                              </span>
+                            )}
+                            {folderBoard && (
+                              <span className="px-2.5 py-1 rounded-xl bg-white border border-slate-200 text-[11px] font-medium text-slate-700 flex items-center gap-1 shadow-2xs">
+                                <Award className="w-3.5 h-3.5 text-amber-600" />
+                                <span className="font-bold">Board:</span> {folderBoard}
+                              </span>
+                            )}
+                            {folderRoll && (
+                              <span className="px-2.5 py-1 rounded-xl bg-white border border-slate-200 text-[11px] font-mono text-slate-700 flex items-center gap-1 shadow-2xs">
+                                <span className="font-bold text-slate-900">Symbol/Roll:</span> {folderRoll}
+                              </span>
+                            )}
+                            {folderGpa && (
+                              <span className="px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800 shadow-2xs">
+                                GPA: {folderGpa}
+                              </span>
+                            )}
+                            {folderYear && (
+                              <span className="px-2.5 py-1 rounded-xl bg-white border border-slate-200 text-[11px] font-mono text-slate-600 shadow-2xs">
+                                Year: {folderYear}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Folder Action Buttons */}
+                      <div className="flex items-center gap-2 self-end md:self-center shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAddDocPrefill({
+                              category: 'academic',
+                              academicTier: 'milestone_school',
+                              milestoneClass: milestoneClass,
+                              schoolName: folderSchool,
+                              universityOrBoard: folderBoard,
+                              rollOrSymbolNumber: folderRoll,
+                              gpaOrScore: folderGpa,
+                              documentNumber: folderRoll,
+                              layoutMode: 'front_only',
+                              personId: selectedPersonId && selectedPersonId !== 'all' ? selectedPersonId : undefined,
+                              country: selectedCountry && selectedCountry !== 'all' ? selectedCountry : undefined
+                            });
+                            setIsAddDocOpen(true);
+                          }}
+                          className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>Add Document to {folderId === 'class_10' ? 'Class 10' : 'Class 12'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setExpandedMilestones((prev) => ({ ...prev, [folderId]: !isExpanded }))}
+                          className="p-2 bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-xl transition cursor-pointer"
+                          title={isExpanded ? 'Collapse Folder' : 'Expand Folder'}
+                        >
+                          {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Folder Documents Grid */}
+                    {isExpanded && (
+                      <div className="p-6 bg-slate-50/40">
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                          {slotElements}
+                          {unconsumedDocs.map((doc) => (
+                            <div key={doc.id}>{renderCard(doc)}</div>
+                          ))}
+                          {/* Other Custom Document Slot */}
+                          <div
+                            key="add_other"
+                            onClick={() => {
+                              setAddDocPrefill({
+                                category: 'academic',
+                                academicTier: 'milestone_school',
+                                milestoneClass: milestoneClass,
+                                academicDocType: 'other',
+                                title: `${milestoneClass} - `,
+                                schoolName: folderSchool,
+                                universityOrBoard: folderBoard,
+                                rollOrSymbolNumber: folderRoll,
+                                gpaOrScore: folderGpa,
+                                documentNumber: folderRoll,
+                                layoutMode: 'front_only',
+                                personId: selectedPersonId && selectedPersonId !== 'all' ? selectedPersonId : undefined,
+                                country: selectedCountry && selectedCountry !== 'all' ? selectedCountry : undefined
+                              });
+                              setIsAddDocOpen(true);
+                            }}
+                            className="border-2 border-dashed border-slate-200 hover:border-amber-400 bg-amber-50/20 hover:bg-amber-50/50 rounded-3xl p-5 flex flex-col justify-between items-center text-center group cursor-pointer transition min-h-[260px] shadow-2xs hover:shadow-xs"
+                          >
+                            <div className="w-full flex items-center justify-between text-[10px] font-bold text-slate-400">
+                              <span className="uppercase tracking-wider">Custom Slot</span>
+                              <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-mono">Other</span>
+                            </div>
+
+                            <div className="my-auto flex flex-col items-center py-4">
+                              <div className="w-12 h-12 rounded-2xl bg-white border border-slate-200 group-hover:border-amber-300 group-hover:bg-amber-100 text-slate-400 group-hover:text-amber-800 flex items-center justify-center mb-3 transition shadow-2xs">
+                                <Plus className="w-6 h-6" />
+                              </div>
+                              <h4 className="text-xs font-bold text-slate-900 group-hover:text-amber-900 transition">
+                                + Add Other Record
+                              </h4>
+                              <p className="text-[11px] text-slate-400 mt-1 max-w-[210px] leading-tight">
+                                Transfer certificate, recommendation, honors or equivalence
+                              </p>
+                            </div>
+
+                            <div className="w-full pt-3 border-t border-slate-200/60 flex items-center justify-center text-xs font-bold text-amber-700 group-hover:text-amber-800">
+                              <Plus className="w-3.5 h-3.5 mr-1" />
+                              <span>Upload Other Record</span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              };
+
+              const renderHigherEdFolder = () => {
+                const isExpanded = expandedMilestones['higher_ed'] ?? true;
+                const folderUniv = higherEd.find((d) => inferSemanticMetadata(d).boardOrUniversity)?.semanticMetadata?.boardOrUniversity || '';
+                const folderInst = higherEd.find((d) => inferSemanticMetadata(d).institutionName)?.semanticMetadata?.institutionName || '';
+                const folderMajor = higherEd.find((d) => inferSemanticMetadata(d).programOrMajor)?.semanticMetadata?.programOrMajor || '';
+                const folderDegree = higherEd.find((d) => inferSemanticMetadata(d).degreeLevel)?.semanticMetadata?.degreeLevel || "Bachelor's";
+                const folderRoll = higherEd.find((d) => inferSemanticMetadata(d).rollOrSymbolNumber)?.semanticMetadata?.rollOrSymbolNumber || higherEd.find((d) => d.documentNumber)?.documentNumber || '';
+                const folderGpa = higherEd.find((d) => inferSemanticMetadata(d).gpaOrScore)?.semanticMetadata?.gpaOrScore || '';
+
+                const standardDegreeSlots = [
+                  {
+                    key: 'transcript',
+                    label: 'Consolidated Major Transcript',
+                    desc: 'Official complete transcript with all semester credits & CGPA',
+                    icon: Award,
+                    matches: (d: VaultDocument, s: SemanticMetadata) =>
+                      s.academicDocType === 'transcript' || d.title.toLowerCase().includes('transcript')
+                  },
+                  {
+                    key: 'degree_certificate',
+                    label: 'Degree Certificate (Convocation)',
+                    desc: 'Official convocation / graduation certificate of completion',
+                    icon: GraduationCap,
+                    matches: (d: VaultDocument, s: SemanticMetadata) =>
+                      s.academicDocType === 'degree_certificate' || d.title.toLowerCase().includes('degree') || d.title.toLowerCase().includes('convocation')
+                  },
+                  {
+                    key: 'provisional_certificate',
+                    label: 'Provisional Certificate',
+                    desc: 'University provisional certificate of degree completion',
+                    icon: FileCheck,
+                    matches: (d: VaultDocument, s: SemanticMetadata) =>
+                      s.academicDocType === 'provisional_certificate' || d.title.toLowerCase().includes('provisional')
+                  },
+                  {
+                    key: 'character_certificate',
+                    label: 'Character / Conduct Certificate',
+                    desc: 'University / Campus character & recommendation certificate',
+                    icon: CheckCircle2,
+                    matches: (d: VaultDocument, s: SemanticMetadata) =>
+                      s.academicDocType === 'character_certificate' || d.title.toLowerCase().includes('character')
+                  },
+                  {
+                    key: 'migration_certificate',
+                    label: 'Migration / Equivalence Certificate',
+                    desc: 'University migration certificate or foreign equivalence letter',
+                    icon: FileText,
+                    matches: (d: VaultDocument, s: SemanticMetadata) =>
+                      s.academicDocType === 'migration_certificate' || d.title.toLowerCase().includes('migration') || d.title.toLowerCase().includes('equivalence')
+                  }
+                ];
+
+                const usedDocIds = new Set<string>();
+                const slotElements = standardDegreeSlots.map((slot) => {
+                  const matchedDoc = higherEd.find((d) => !usedDocIds.has(d.id) && slot.matches(d, inferSemanticMetadata(d)));
+                  if (matchedDoc) {
+                    usedDocIds.add(matchedDoc.id);
+                    return <div key={matchedDoc.id}>{renderCard(matchedDoc)}</div>;
+                  }
+
+                  return (
+                    <div
+                      key={slot.key}
+                      onClick={() => {
+                        setAddDocPrefill({
+                          category: 'academic',
+                          academicTier: 'higher_ed',
+                          degreeLevel: folderDegree,
+                          programOrMajor: folderMajor,
+                          universityOrBoard: folderUniv,
+                          schoolName: folderInst,
+                          academicDocType: slot.key,
+                          title: `${folderDegree} - ${slot.label}`,
+                          rollOrSymbolNumber: folderRoll,
+                          gpaOrScore: folderGpa,
+                          documentNumber: folderRoll,
+                          layoutMode: 'front_only',
+                          personId: selectedPersonId && selectedPersonId !== 'all' ? selectedPersonId : undefined,
+                          country: selectedCountry && selectedCountry !== 'all' ? selectedCountry : undefined
+                        });
+                        setIsAddDocOpen(true);
+                      }}
+                      className="border-2 border-dashed border-slate-200 hover:border-amber-400 bg-slate-50/70 hover:bg-amber-50/30 rounded-3xl p-5 flex flex-col justify-between items-center text-center group cursor-pointer transition-all duration-200 min-h-[260px] shadow-2xs hover:shadow-xs"
+                    >
+                      <div className="w-full flex items-center justify-between text-[10px] font-bold text-slate-400">
+                        <span className="uppercase tracking-wider">Standard Slot</span>
+                        <span className="px-2 py-0.5 rounded-full bg-slate-200/80 text-slate-600 font-mono">Pending</span>
+                      </div>
+
+                      <div className="my-auto flex flex-col items-center py-4">
+                        <div className="w-12 h-12 rounded-2xl bg-white border border-slate-200 group-hover:border-amber-300 group-hover:bg-amber-50 text-slate-400 group-hover:text-amber-700 flex items-center justify-center mb-3 transition shadow-2xs">
+                          <slot.icon className="w-6 h-6" />
+                        </div>
+                        <h4 className="text-xs font-bold text-slate-900 group-hover:text-amber-900 transition">
+                          + Add {slot.label}
+                        </h4>
+                        <p className="text-[11px] text-slate-400 mt-1 max-w-[210px] leading-tight">
+                          {slot.desc}
+                        </p>
+                      </div>
+
+                      <div className="w-full pt-3 border-t border-slate-200/60 flex items-center justify-center text-xs font-bold text-amber-700 group-hover:text-amber-800">
+                        <Plus className="w-3.5 h-3.5 mr-1" />
+                        <span>Upload Credential</span>
+                      </div>
+                    </div>
+                  );
+                });
+
+                const otherHigherEd = higherEd.filter((d) => !usedDocIds.has(d.id));
+
+                return (
+                  <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-sm space-y-0">
+                    <div className="p-5 bg-gradient-to-r from-amber-50/70 via-white to-slate-50 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                      <div className="flex items-start gap-3.5">
+                        <div className="w-11 h-11 rounded-2xl bg-amber-600 text-white flex items-center justify-center shadow-md shrink-0 mt-0.5">
+                          <GraduationCap className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h3 className="text-base font-bold text-slate-900 serif-heading flex items-center gap-2">
+                              Higher Education &amp; University Degrees
+                            </h3>
+                            <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-bold font-mono">
+                              {higherEd.length} Document{higherEd.length === 1 ? '' : 's'}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-500 mt-0.5">Official university transcripts, degree certificates, semester grade sheets &amp; equivalence</p>
+
+                          <div className="flex items-center gap-2 flex-wrap mt-2.5">
+                            {folderUniv ? (
+                              <span className="px-2.5 py-1 rounded-xl bg-white border border-slate-200 text-[11px] font-medium text-slate-700 flex items-center gap-1 shadow-2xs">
+                                <Award className="w-3.5 h-3.5 text-amber-600" />
+                                <span className="font-bold">University:</span> {folderUniv}
+                              </span>
+                            ) : null}
+                            {folderMajor ? (
+                              <span className="px-2.5 py-1 rounded-xl bg-white border border-slate-200 text-[11px] font-medium text-slate-700 flex items-center gap-1 shadow-2xs">
+                                <GraduationCap className="w-3.5 h-3.5 text-amber-600" />
+                                <span className="font-bold">Program:</span> {folderDegree} in {folderMajor}
+                              </span>
+                            ) : null}
+                            {folderRoll && (
+                              <span className="px-2.5 py-1 rounded-xl bg-white border border-slate-200 text-[11px] font-mono text-slate-700 flex items-center gap-1 shadow-2xs">
+                                <span className="font-bold text-slate-900">Roll/Reg:</span> {folderRoll}
+                              </span>
+                            )}
+                            {folderGpa && (
+                              <span className="px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800 shadow-2xs">
+                                CGPA: {folderGpa}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 self-end md:self-center shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAddDocPrefill({
+                              category: 'academic',
+                              academicTier: 'higher_ed',
+                              degreeLevel: folderDegree,
+                              programOrMajor: folderMajor,
+                              universityOrBoard: folderUniv,
+                              schoolName: folderInst,
+                              rollOrSymbolNumber: folderRoll,
+                              gpaOrScore: folderGpa,
+                              documentNumber: folderRoll,
+                              layoutMode: 'front_only',
+                              personId: selectedPersonId && selectedPersonId !== 'all' ? selectedPersonId : undefined,
+                              country: selectedCountry && selectedCountry !== 'all' ? selectedCountry : undefined
+                            });
+                            setIsAddDocOpen(true);
+                          }}
+                          className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>Add Degree Document</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setExpandedMilestones((prev) => ({ ...prev, higher_ed: !isExpanded }))}
+                          className="p-2 bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-xl transition cursor-pointer"
+                          title={isExpanded ? 'Collapse Folder' : 'Expand Folder'}
+                        >
+                          {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    {isExpanded && (
+                      <div className="p-6 bg-slate-50/40">
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                          {slotElements}
+                          {otherHigherEd.map((doc) => (
+                            <div key={doc.id}>{renderCard(doc)}</div>
+                          ))}
+                          <div
+                            key="add_semester_or_other"
+                            onClick={() => {
+                              setAddDocPrefill({
+                                category: 'academic',
+                                academicTier: 'higher_ed',
+                                degreeLevel: folderDegree,
+                                programOrMajor: folderMajor,
+                                universityOrBoard: folderUniv,
+                                schoolName: folderInst,
+                                academicDocType: 'gradesheet',
+                                title: `${folderDegree} - Semester Marksheet`,
+                                rollOrSymbolNumber: folderRoll,
+                                gpaOrScore: folderGpa,
+                                documentNumber: folderRoll,
+                                layoutMode: 'front_only',
+                                personId: selectedPersonId && selectedPersonId !== 'all' ? selectedPersonId : undefined,
+                                country: selectedCountry && selectedCountry !== 'all' ? selectedCountry : undefined
+                              });
+                              setIsAddDocOpen(true);
+                            }}
+                            className="border-2 border-dashed border-slate-200 hover:border-amber-400 bg-amber-50/20 hover:bg-amber-50/50 rounded-3xl p-5 flex flex-col justify-between items-center text-center group cursor-pointer transition min-h-[260px] shadow-2xs hover:shadow-xs"
+                          >
+                            <div className="w-full flex items-center justify-between text-[10px] font-bold text-slate-400">
+                              <span className="uppercase tracking-wider">Semester / Other</span>
+                              <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-mono">+ Add</span>
+                            </div>
+
+                            <div className="my-auto flex flex-col items-center py-4">
+                              <div className="w-12 h-12 rounded-2xl bg-white border border-slate-200 group-hover:border-amber-300 group-hover:bg-amber-100 text-slate-400 group-hover:text-amber-800 flex items-center justify-center mb-3 transition shadow-2xs">
+                                <Plus className="w-6 h-6" />
+                              </div>
+                              <h4 className="text-xs font-bold text-slate-900 group-hover:text-amber-900 transition">
+                                + Add Semester Marksheet / Record
+                              </h4>
+                              <p className="text-[11px] text-slate-400 mt-1 max-w-[210px] leading-tight">
+                                Semester-wise grade sheets, thesis, syllabus or internships
+                              </p>
+                            </div>
+
+                            <div className="w-full pt-3 border-t border-slate-200/60 flex items-center justify-center text-xs font-bold text-amber-700 group-hover:text-amber-800">
+                              <Plus className="w-3.5 h-3.5 mr-1" />
+                              <span>Upload Degree Record</span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              };
 
               return (
                 <div className="space-y-8" data-media-version={mediaVersion}>
-                  {/* Higher Education */}
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between pb-2 border-b border-slate-200">
-                      <div className="flex items-center gap-2">
-                        <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center font-bold">
-                          <GraduationCap className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <h3 className="text-sm font-bold text-slate-900 serif-heading flex items-center gap-2">
-                            Higher Education &amp; University Degrees
-                            <span className="text-[10px] font-bold font-mono px-2 py-0.5 rounded-full bg-amber-50 text-amber-900 border border-amber-200">
-                              {higherEd.length} {higherEd.length === 1 ? 'Record' : 'Records'}
-                            </span>
-                          </h3>
-                          <p className="text-[11px] text-slate-500">Official transcripts, semester grade sheets, convocation &amp; equivalence certificates</p>
-                        </div>
-                      </div>
-                      <button
-                        onClick={() => setIsAddDocOpen(true)}
-                        className="px-3 py-1 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-xl text-xs font-semibold flex items-center gap-1 transition"
-                      >
-                        <Plus className="w-3.5 h-3.5" /> Add Degree
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                      {higherEd.length === 0 ? (
-                        <div className="col-span-full py-4 text-center text-xs text-slate-400 italic bg-slate-50/50 rounded-2xl border border-dashed border-slate-200">
-                          No university or higher education degrees added yet.
-                        </div>
-                      ) : (
-                        higherEd.map(renderCard)
-                      )}
-                    </div>
-                  </div>
+                  {/* Class 10 (SEE / SLC) Milestone Folder */}
+                  {renderMilestoneFolder(
+                    'class_10',
+                    'Class 10 (SEE / SLC / 10th)',
+                    'Crucial Secondary Education Examination Board Milestone • Shared Credential Folder',
+                    'Class 10 (SEE / SLC)',
+                    class10Docs,
+                    'NEB (National Examinations Board) / SLC'
+                  )}
 
-                  {/* Crucial Board Examinations (Class 10 & 12) */}
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between pb-2 border-b border-slate-200">
-                      <div className="flex items-center gap-2">
-                        <div className="w-8 h-8 rounded-xl bg-blue-100 text-blue-800 flex items-center justify-center font-bold">
-                          <Award className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <h3 className="text-sm font-bold text-slate-900 serif-heading flex items-center gap-2">
-                            Crucial Board Examinations (Class 10 &amp; 12)
-                            <span className="text-[10px] font-bold font-mono px-2 py-0.5 rounded-full bg-blue-50 text-blue-900 border border-blue-200">
-                              {milestone.length} {milestone.length === 1 ? 'Record' : 'Records'}
-                            </span>
-                          </h3>
-                          <p className="text-[11px] text-slate-500">Secondary (SEE / SLC / 10th) &amp; Higher Secondary (+2 / 12th) marksheets &amp; character certs</p>
-                        </div>
+                  {/* Class 12 (+2 / Higher Secondary) Milestone Folder */}
+                  {renderMilestoneFolder(
+                    'class_12',
+                    'Class 12 (+2 / Higher Secondary / 12th)',
+                    'Higher Secondary Education Board Milestone • Shared Credential Folder',
+                    'Class 12 (+2 / Higher Secondary)',
+                    class12Docs,
+                    'NEB (+2 / Higher Secondary)'
+                  )}
+
+                  {/* Higher Education & University Degrees Folder */}
+                  {renderHigherEdFolder()}
+
+                  {/* Other Uncategorized Board Milestones (if any) */}
+                  {otherMilestones.length > 0 && (
+                    <div className="space-y-3">
+                      <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider">Other Board Credentials</h4>
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                        {otherMilestones.map(renderCard)}
                       </div>
-                      <button
-                        onClick={() => setIsAddDocOpen(true)}
-                        className="px-3 py-1 bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 rounded-xl text-xs font-semibold flex items-center gap-1 transition"
-                      >
-                        <Plus className="w-3.5 h-3.5" /> Add Class 10/12
-                      </button>
                     </div>
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                      {milestone.length === 0 ? (
-                        <div className="col-span-full py-4 text-center text-xs text-slate-400 italic bg-slate-50/50 rounded-2xl border border-dashed border-slate-200">
-                          No Class 10 (SEE/SLC) or Class 12 (+2) credentials on file.
-                        </div>
-                      ) : (
-                        milestone.map(renderCard)
-                      )}
-                    </div>
-                  </div>
+                  )}
 
                   {/* Academic Achievements & Honors */}
                   {achievements.length > 0 && (
@@ -3334,7 +4097,17 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
                         </div>
                       </div>
                       <button
-                        onClick={() => setIsAddDocOpen(true)}
+                        onClick={() => {
+                          setAddDocPrefill({
+                            category: 'academic',
+                            academicTier: 'foundational_school',
+                            milestoneClass: 'Class 8',
+                            layoutMode: 'front_only',
+                            personId: selectedPersonId && selectedPersonId !== 'all' ? selectedPersonId : undefined,
+                            country: selectedCountry && selectedCountry !== 'all' ? selectedCountry : undefined
+                          });
+                          setIsAddDocOpen(true);
+                        }}
                         className="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded-xl text-xs font-semibold flex items-center gap-1 transition"
                       >
                         <Plus className="w-3.5 h-3.5" /> Add School Record
@@ -3795,6 +4568,7 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
                 const activeEd = !isOrigActive ? viewingDoc.editions?.find((e) => e.id === activeEditionId) : undefined;
                 const activeMedia = activeEd ? activeEd.media : viewingDoc.media;
                 const activeLayout = activeEd ? activeEd.formatType : viewingDoc.layoutMode;
+                const effectiveActiveLayout = (activeMedia.length === 1 && (activeMedia[0]?.mimeType?.startsWith('image/') || !activeMedia[0]?.mimeType)) ? 'front_only' : activeLayout;
                 const frontSlot = activeMedia.find((m) => m.slot === 'front');
                 const backSlot = activeMedia.find((m) => m.slot === 'back');
                 const combinedSlot = activeMedia.find((m) => m.slot === 'combined');
@@ -3852,7 +4626,7 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
 
                     {/* Interactive Media Viewport */}
                     <div className="bg-slate-50 rounded-2xl border border-slate-200 p-2 sm:p-4">
-                      {activeLayout === 'multi_page_dossier' ? (
+                      {effectiveActiveLayout === 'multi_page_dossier' ? (
                         // Multi-page dossier controls & interactive viewer
                         <div className="w-full space-y-3">
                           <div className="flex items-center justify-between bg-white px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold">
@@ -3883,7 +4657,7 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
                             label={`Page ${dossierPage}`}
                             heightClass="h-[440px] sm:h-[520px]"
                             mimeType={activeMedia[dossierPage - 1]?.mimeType}
-                            isPdf={Boolean(activeMedia[dossierPage - 1]?.mimeType === 'application/pdf' || activeEd?.fileFormat === 'pdf' || viewingDoc.layoutMode === 'multi_page_dossier')}
+                            isPdf={Boolean(activeMedia[dossierPage - 1]?.mimeType === 'application/pdf')}
                           />
 
                           {/* Thumbnail strip */}
@@ -4005,7 +4779,7 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
                           label={activeMedia[0]?.label || (combinedSlot ? 'Stitched Combined Sheet' : 'Document Face')}
                           heightClass="h-[420px] sm:h-[520px]"
                           mimeType={activeMedia[0]?.mimeType}
-                          isPdf={Boolean(activeMedia[0]?.mimeType === 'application/pdf' || activeEd?.fileFormat === 'pdf' || viewingDoc.layoutMode === 'multi_page_dossier')}
+                          isPdf={Boolean(activeMedia[0]?.mimeType === 'application/pdf')}
                         />
                       )}
                     </div>
@@ -4097,7 +4871,11 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
           defaultPersonId={selectedPersonId}
           defaultCountry={selectedCountry}
           defaultCategory={selectedCategory !== 'all' ? (selectedCategory as DocumentCategory) : undefined}
-          onClose={() => setIsAddDocOpen(false)}
+          prefill={addDocPrefill}
+          onClose={() => {
+            setIsAddDocOpen(false);
+            setAddDocPrefill(null);
+          }}
           onAddDocument={async (newDoc) => {
             if (!masterVaultKey) return;
             const updated: VaultManifest = {
@@ -4107,6 +4885,7 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
             };
             setManifest(updated);
             setIsAddDocOpen(false);
+            setAddDocPrefill(null);
             await syncManifestToCloud(updated, masterVaultKey);
           }}
         />
@@ -5165,6 +5944,27 @@ const EditDocumentModal: React.FC<EditDocumentModalProps> = ({
 // SUB-COMPONENT: Add New Document Modal (Real File Picker & AES-GCM Encryption)
 // ══════════════════════════════════════════════════════════════════════════════
 
+export interface AddDocumentPrefill {
+  personId?: string;
+  country?: string;
+  category?: DocumentCategory;
+  title?: string;
+  documentNumber?: string;
+  academicTier?: AcademicTier;
+  milestoneClass?: string;
+  foundationalClass?: string;
+  degreeLevel?: string;
+  programOrMajor?: string;
+  universityOrBoard?: string;
+  schoolName?: string;
+  academicDocType?: string;
+  semesterOrYear?: string;
+  gpaOrScore?: string;
+  rollOrSymbolNumber?: string;
+  passedYear?: string;
+  layoutMode?: LayoutMode;
+}
+
 interface AddDocumentModalProps {
   manifest: VaultManifest;
   masterVaultKey: CryptoKey | null;
@@ -5172,6 +5972,7 @@ interface AddDocumentModalProps {
   defaultPersonId?: string | null;
   defaultCountry?: string | null;
   defaultCategory?: DocumentCategory;
+  prefill?: AddDocumentPrefill | null;
   onClose: () => void;
   onAddDocument: (doc: VaultDocument) => void;
 }
@@ -5183,34 +5984,35 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({
   defaultPersonId,
   defaultCountry,
   defaultCategory,
+  prefill,
   onClose,
   onAddDocument
 }) => {
-  const initialPersonId = (defaultPersonId && defaultPersonId !== 'all')
+  const initialPersonId = prefill?.personId || ((defaultPersonId && defaultPersonId !== 'all')
     ? defaultPersonId
-    : (manifest.persons[0]?.id || '');
+    : (manifest.persons[0]?.id || ''));
   const [personId, setPersonId] = useState<string>(initialPersonId);
-  const [category, setCategory] = useState<DocumentCategory>(defaultCategory || 'identity');
-  const [title, setTitle] = useState<string>('');
-  const [documentNumber, setDocumentNumber] = useState<string>('');
-  const initialCountry = (defaultCountry && defaultCountry !== 'all')
+  const [category, setCategory] = useState<DocumentCategory>(prefill?.category || defaultCategory || 'identity');
+  const [title, setTitle] = useState<string>(prefill?.title || '');
+  const [documentNumber, setDocumentNumber] = useState<string>(prefill?.documentNumber || prefill?.rollOrSymbolNumber || '');
+  const initialCountry = prefill?.country || ((defaultCountry && defaultCountry !== 'all')
     ? defaultCountry
-    : (manifest.persons.find((p) => p.id === initialPersonId)?.countries?.[0] || 'Nepal');
+    : (manifest.persons.find((p) => p.id === initialPersonId)?.countries?.[0] || 'Nepal'));
   const [issuingCountry, setIssuingCountry] = useState<string>(initialCountry);
-  const [issuingAuthority, setIssuingAuthority] = useState<string>('');
+  const [issuingAuthority, setIssuingAuthority] = useState<string>(prefill?.universityOrBoard || prefill?.schoolName || '');
 
   // ── ACADEMIC SEMANTIC FORM STATE ──────────────────────────────────────────
-  const [academicTier, setAcademicTier] = useState<AcademicTier>('higher_ed');
-  const [degreeLevel, setDegreeLevel] = useState<string>("Bachelor's");
-  const [programOrMajor, setProgramOrMajor] = useState<string>('');
-  const [universityOrBoard, setUniversityOrBoard] = useState<string>('');
-  const [academicDocType, setAcademicDocType] = useState<string>('transcript');
-  const [semesterOrYear, setSemesterOrYear] = useState<string>('Consolidated Major');
-  const [milestoneClass, setMilestoneClass] = useState<string>('Class 12 (+2 / Higher Secondary)');
-  const [foundationalClass, setFoundationalClass] = useState<string>('Class 8');
-  const [schoolName, setSchoolName] = useState<string>('');
-  const [gpaOrScore, setGpaOrScore] = useState<string>('');
-  const [rollOrSymbolNumber, setRollOrSymbolNumber] = useState<string>('');
+  const [academicTier, setAcademicTier] = useState<AcademicTier>(prefill?.academicTier || 'milestone_school');
+  const [degreeLevel, setDegreeLevel] = useState<string>(prefill?.degreeLevel || "Bachelor's");
+  const [programOrMajor, setProgramOrMajor] = useState<string>(prefill?.programOrMajor || '');
+  const [universityOrBoard, setUniversityOrBoard] = useState<string>(prefill?.universityOrBoard || '');
+  const [academicDocType, setAcademicDocType] = useState<string>(prefill?.academicDocType || 'gradesheet');
+  const [semesterOrYear, setSemesterOrYear] = useState<string>(prefill?.semesterOrYear || 'Consolidated Major');
+  const [milestoneClass, setMilestoneClass] = useState<string>(prefill?.milestoneClass || 'Class 10 (SEE / SLC)');
+  const [foundationalClass, setFoundationalClass] = useState<string>(prefill?.foundationalClass || 'Class 8');
+  const [schoolName, setSchoolName] = useState<string>(prefill?.schoolName || '');
+  const [gpaOrScore, setGpaOrScore] = useState<string>(prefill?.gpaOrScore || '');
+  const [rollOrSymbolNumber, setRollOrSymbolNumber] = useState<string>(prefill?.rollOrSymbolNumber || '');
   const [awardTitle, setAwardTitle] = useState<string>('');
   const [awardingBody, setAwardingBody] = useState<string>('');
 
@@ -5277,16 +6079,12 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({
 
   // Smart Layout Mode Recommendation on Category/Type Change
   useEffect(() => {
+    if (prefill?.layoutMode) {
+      setLayoutMode(prefill.layoutMode);
+      return;
+    }
     if (category === 'academic') {
-      if (academicTier === 'higher_ed' && (academicDocType === 'transcript' || academicDocType === 'gradesheet')) {
-        setLayoutMode('multi_page_dossier');
-      } else if (academicTier === 'higher_ed') {
-        setLayoutMode('front_only');
-      } else if (academicTier === 'milestone_school') {
-        setLayoutMode(academicDocType === 'character_certificate' ? 'front_only' : 'front_back_combined');
-      } else {
-        setLayoutMode('front_only');
-      }
+      setLayoutMode('front_only');
     } else if (category === 'health') {
       if (healthRecordType === 'blood_group') {
         setLayoutMode('front_back_separate');
@@ -5519,8 +6317,7 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({
         isFilePdf(frontFile) ||
         isFilePdf(backFile) ||
         isFilePdf(combinedFile) ||
-        dossierFiles.some(isFilePdf) ||
-        layoutMode === 'multi_page_dossier'
+        dossierFiles.some(isFilePdf)
       );
 
       const primaryLabel =
