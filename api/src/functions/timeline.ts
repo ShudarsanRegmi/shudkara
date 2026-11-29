@@ -6,7 +6,8 @@ import { connectToMongo, verifySession, extractToken, logAppError } from './db';
 import { 
   createFolderInDrive, uploadToFolder, listSubFolders, 
   getFilesInFolder, getFileContent, ensureFilePublic, deleteFolderFromDrive,
-  initiateResumableSession, uploadChunkToSession, getSubappBucketId, executeDriveAction
+  initiateResumableSession, uploadChunkToSession, queryResumableSessionStatus,
+  getSubappBucketId, executeDriveAction
 } from './gdrive';
 
 // ── Steganographic Clearance Levels & Cryptic Sanskrit Nomenclature ──
@@ -838,14 +839,19 @@ export async function timelineHandler(request: HttpRequest, context: InvocationC
       try { body = await request.json(); }
       catch { return { status: 400, headers: { 'Content-Type': 'application/json' }, jsonBody: { error: 'Invalid JSON body.' } }; }
 
-      const { name, type, size } = body;
+      const { name, type, size, origin: clientOriginPayload } = body;
       if (!name || typeof size !== 'number' || size <= 0) {
         return { status: 400, headers: { 'Content-Type': 'application/json' }, jsonBody: { error: 'File name and valid positive size are required.' } };
       }
 
+      const clientOrigin = clientOriginPayload 
+        || request.headers.get('origin') 
+        || (request.headers.get('referer') ? new URL(request.headers.get('referer')!).origin : null)
+        || 'https://mango-stone-072adb410.7.azurestaticapps.net';
+
       try {
         const bucketId = await executeDriveAction(async (drive) => getSubappBucketId(drive, 'Timeline'));
-        const sessionUrl = await initiateResumableSession(bucketId, name, type || 'application/octet-stream', size);
+        const sessionUrl = await initiateResumableSession(bucketId, name, type || 'application/octet-stream', size, clientOrigin);
         const sessionCol = db.collection('upload_sessions');
         sessionCol.createIndex({ createdAt: 1 }, { expireAfterSeconds: 86400 }).catch(() => {});
 
@@ -896,10 +902,17 @@ export async function timelineHandler(request: HttpRequest, context: InvocationC
       }
 
       try {
-        // If browser sends back the fileId (from Drive response), use it; otherwise query Drive
+        // If browser sends back the fileId (from Drive response), use it; otherwise query Drive session
         let fileId = clientFileId as string | undefined;
+        if (!fileId && session.sessionUrl) {
+          const status = await queryResumableSessionStatus(session.sessionUrl, session.totalBytes || 0);
+          if (status.complete && status.fileId) {
+            fileId = status.fileId;
+          }
+        }
+
         if (!fileId) {
-          return { status: 400, headers: { 'Content-Type': 'application/json' }, jsonBody: { error: 'fileId from Google Drive response is required.' } };
+          return { status: 400, headers: { 'Content-Type': 'application/json' }, jsonBody: { error: 'fileId could not be obtained from Google Drive.' } };
         }
 
         // Set public permissions on the file
@@ -1079,7 +1092,12 @@ export async function timelineHandler(request: HttpRequest, context: InvocationC
           await col.updateOne({ _id: new ObjectId(postId) }, { $set: { googleDriveFolderId: folderId } });
         }
 
-        const sessionUrl = await initiateResumableSession(folderId, name, type || 'application/octet-stream', size);
+        const clientOrigin = body.origin 
+          || request.headers.get('origin') 
+          || (request.headers.get('referer') ? new URL(request.headers.get('referer')!).origin : null)
+          || 'https://mango-stone-072adb410.7.azurestaticapps.net';
+
+        const sessionUrl = await initiateResumableSession(folderId, name, type || 'application/octet-stream', size, clientOrigin);
         const sessionCol = db.collection('upload_sessions');
         sessionCol.createIndex({ createdAt: 1 }, { expireAfterSeconds: 86400 }).catch(() => {});
 
@@ -1121,8 +1139,8 @@ export async function timelineHandler(request: HttpRequest, context: InvocationC
       catch { return { status: 400, headers: { 'Content-Type': 'application/json' }, jsonBody: { error: 'Invalid JSON body.' } }; }
 
       const { uploadId, fileId: clientFileId, thumbnailBase64 } = body;
-      if (!uploadId || !ObjectId.isValid(uploadId) || !clientFileId) {
-        return { status: 400, headers: { 'Content-Type': 'application/json' }, jsonBody: { error: 'uploadId and fileId are required.' } };
+      if (!uploadId || !ObjectId.isValid(uploadId)) {
+        return { status: 400, headers: { 'Content-Type': 'application/json' }, jsonBody: { error: 'uploadId is required.' } };
       }
 
       const session = await db.collection('upload_sessions').findOne({ _id: new ObjectId(uploadId) });
@@ -1131,7 +1149,17 @@ export async function timelineHandler(request: HttpRequest, context: InvocationC
       }
 
       try {
-        const fileId = clientFileId as string;
+        let fileId = clientFileId as string | undefined;
+        if (!fileId && session.sessionUrl) {
+          const status = await queryResumableSessionStatus(session.sessionUrl, session.totalBytes || 0);
+          if (status.complete && status.fileId) {
+            fileId = status.fileId;
+          }
+        }
+
+        if (!fileId) {
+          return { status: 400, headers: { 'Content-Type': 'application/json' }, jsonBody: { error: 'fileId could not be obtained from Google Drive.' } };
+        }
         let publicRes = { viewUrl: `https://lh3.googleusercontent.com/d/${fileId}`, thumbnailUrl: `https://lh3.googleusercontent.com/d/${fileId}` };
         try { publicRes = await ensureFilePublic(fileId); } catch (permErr: any) { context.warn('Could not set public permissions:', permErr.message); }
 
@@ -1194,7 +1222,12 @@ export async function timelineHandler(request: HttpRequest, context: InvocationC
           await col.updateOne({ _id: new ObjectId(postId) }, { $set: { googleDriveFolderId: folderId } });
         }
 
-        const sessionUrl = await initiateResumableSession(folderId, name, type || 'application/octet-stream', size);
+        const clientOrigin = body.origin 
+          || request.headers.get('origin') 
+          || (request.headers.get('referer') ? new URL(request.headers.get('referer')!).origin : null)
+          || 'https://mango-stone-072adb410.7.azurestaticapps.net';
+
+        const sessionUrl = await initiateResumableSession(folderId, name, type || 'application/octet-stream', size, clientOrigin);
         const sessionCol = db.collection('upload_sessions');
         // Ensure 24-hr TTL cleanup index exists
         sessionCol.createIndex({ createdAt: 1 }, { expireAfterSeconds: 86400 }).catch(() => {});

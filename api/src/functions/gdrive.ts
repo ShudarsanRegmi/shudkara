@@ -279,17 +279,23 @@ export async function initiateResumableSession(
   folderId: string,
   fileName: string,
   mimeType: string,
-  totalBytes: number
+  totalBytes: number,
+  clientOrigin?: string
 ): Promise<string> {
   return executeDriveAction(async (_drive, auth) => {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json; charset=UTF-8',
+      'X-Upload-Content-Type': mimeType || 'application/octet-stream',
+      'X-Upload-Content-Length': totalBytes ? totalBytes.toString() : '0'
+    };
+    if (clientOrigin) {
+      headers['Origin'] = clientOrigin;
+    }
+
     const res = await auth.request({
       url: 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true',
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json; charset=UTF-8',
-        'X-Upload-Content-Type': mimeType || 'application/octet-stream',
-        'X-Upload-Content-Length': totalBytes ? totalBytes.toString() : '0'
-      },
+      headers,
       data: {
         name: fileName,
         parents: [folderId]
@@ -306,6 +312,29 @@ export async function initiateResumableSession(
     }
     return location;
   });
+}
+
+// ── 2b-status. Query Google Drive Resumable Session Upload Status ──
+export async function queryResumableSessionStatus(
+  sessionUrl: string,
+  totalBytes: number
+): Promise<{ complete: boolean; fileId?: string }> {
+  try {
+    const statusRes = await fetch(sessionUrl, {
+      method: 'PUT',
+      headers: {
+        'Content-Range': `bytes */${totalBytes || 0}`
+      }
+    });
+
+    if (statusRes.status === 200 || statusRes.status === 201) {
+      const data: any = await statusRes.json().catch(() => ({}));
+      return { complete: true, fileId: data.id };
+    }
+    return { complete: false };
+  } catch (err) {
+    return { complete: false };
+  }
 }
 
 // ── 2c. Upload a single chunk to Google Drive Resumable Session ──

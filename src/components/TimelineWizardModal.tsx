@@ -393,7 +393,7 @@ export async function uploadMediaItemEagerly(
     initRes = await fetch('/api/timeline/staging-media/init-upload', {
       method: 'POST',
       headers: authHeaders,
-      body: JSON.stringify({ name: item.name, type: mimeType, size })
+      body: JSON.stringify({ name: item.name, type: mimeType, size, origin: window.location.origin })
     });
     initText = await initRes.text();
   } catch (initNetErr: any) {
@@ -488,6 +488,40 @@ export async function uploadMediaItemEagerly(
     }
 
     if (!chunkDone) {
+      // If it's the final chunk and failed due to a network/CORS exception on the 200 response,
+      // Google Drive might have already completed the upload on its side.
+      // Ask the server to query the session status.
+      if (chunkIdx === totalChunks - 1 && uploadId) {
+        try {
+          const recoverRes = await fetch('/api/timeline/staging-media/finalize', {
+            method: 'POST',
+            headers: authHeaders,
+            body: JSON.stringify({
+              uploadId,
+              thumbnailBase64: item.thumbnailBase64 || undefined
+            })
+          });
+          if (recoverRes.ok) {
+            const data = await recoverRes.json();
+            if (data.mediaItem?.googleDriveId) {
+              onProgress?.(100);
+              return {
+                googleDriveId: data.mediaItem.googleDriveId,
+                viewUrl: data.mediaItem.viewUrl,
+                thumbnailUrl: data.mediaItem.thumbnailUrl || item.thumbnailUrl,
+                previewUrl: data.mediaItem.previewUrl,
+                streamUrl: data.mediaItem.streamUrl,
+                size: data.mediaItem.size || size,
+                uploadStatus: 'uploaded',
+                uploadProgress: 100
+              };
+            }
+          }
+        } catch {
+          // fall through
+        }
+      }
+
       throw new DiagnosticUploadError(
         `Google Drive chunk ${chunkIdx + 1}/${totalChunks} failed after 3 attempts`,
         lastPutDiagnostic || `=== STEP 2: CHUNK FAILURE ===\nChunk: ${chunkIdx + 1}/${totalChunks} (${contentRange})`
@@ -515,7 +549,7 @@ export async function uploadMediaItemEagerly(
       headers: authHeaders,
       body: JSON.stringify({
         uploadId,
-        fileId: driveFileId,
+        fileId: driveFileId || undefined,
         thumbnailBase64: item.thumbnailBase64 || undefined
       })
     });
@@ -2195,8 +2229,14 @@ export const TimelineWizardModal: React.FC<TimelineWizardModalProps> = ({
                           <div className="w-full h-full flex flex-col items-center justify-center text-white p-2 relative bg-slate-950">
                             {file.thumbnailUrl ? (
                               <img src={file.thumbnailUrl} alt={file.name} className="w-full h-full object-cover opacity-80 pointer-events-none" />
+                            ) : file.base64 && !file.base64.startsWith('blob:') ? (
+                              <video src={file.base64} className="w-full h-full object-cover opacity-60 pointer-events-none" onError={(e) => { (e.target as HTMLElement).style.display = 'none'; }} />
+                            ) : file.rawFile ? (
+                              <video src={file.base64} className="w-full h-full object-cover opacity-60 pointer-events-none" onError={(e) => { (e.target as HTMLElement).style.display = 'none'; }} />
                             ) : (
-                              <video src={file.base64} className="w-full h-full object-cover opacity-60 pointer-events-none" />
+                              <div className="w-full h-full bg-slate-900 flex items-center justify-center">
+                                <Film className="w-8 h-8 text-slate-600" />
+                              </div>
                             )}
                             <div className="absolute inset-0 flex flex-col items-center justify-center text-white bg-black/30">
                               <Film className="w-7 h-7 text-blue-400 mb-1 drop-shadow" />
