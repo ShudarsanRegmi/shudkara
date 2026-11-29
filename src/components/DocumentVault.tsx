@@ -47,7 +47,12 @@ import {
   ZoomOut,
   Maximize2,
   Minimize2,
-  Move
+  Move,
+  ExternalLink,
+  Award,
+  Stethoscope,
+  Activity,
+  FolderArchive
 } from 'lucide-react';
 
 import {
@@ -168,8 +173,90 @@ export interface VaultDocument {
   customFields?: DocumentCustomField[];
   previousVersions?: PreviousDocumentVersion[];
   relatedDocuments?: RelatedChildDocument[];
+  semanticMetadata?: SemanticMetadata;
   createdAt: string;
   updatedAt: string;
+}
+
+export type AcademicTier = 'higher_ed' | 'milestone_school' | 'foundational_school' | 'achievement';
+
+export interface SemanticMetadata {
+  subType?: string;
+  // Academic semantics
+  academicTier?: AcademicTier;
+  degreeLevel?: string; // "Bachelor's", "Master's", "Doctorate / PhD", "Diploma", "High School"
+  programOrMajor?: string; // e.g. "Computer Engineering", "BBA", "B.Sc Physics"
+  academicClass?: string; // "Class 10 (SEE / SLC)", "Class 12 (+2 / Higher Secondary)", "Class 1"..."Class 9", "Class 11"
+  semesterOrYear?: string; // "Semester 1"..."Semester 8", "Year 1"..."Year 4", "Consolidated Major"
+  academicDocType?: string; // "transcript", "gradesheet", "degree_certificate", "character_certificate", "provisional_certificate", "migration_certificate", "admit_card", "award"
+  institutionName?: string;
+  boardOrUniversity?: string;
+  gpaOrScore?: string;
+  rollOrSymbolNumber?: string;
+
+  // Health semantics
+  healthRecordType?: 'blood_group' | 'vaccination' | 'lab_report' | 'prescription' | 'discharge_summary' | 'imaging_scan' | 'insurance' | 'allergy';
+  facilityName?: string;
+  attendingDoctor?: string;
+  diagnosisOrCondition?: string;
+  bloodGroup?: string;
+  testDate?: string;
+
+  // Identity / Travel / Finance / Legal
+  identityType?: string;
+  issuingDistrict?: string;
+  visaType?: string;
+  financialInstitution?: string;
+  legalType?: string;
+}
+
+export function inferSemanticMetadata(doc: VaultDocument): SemanticMetadata {
+  if (doc.semanticMetadata && Object.keys(doc.semanticMetadata).length > 0) {
+    return doc.semanticMetadata;
+  }
+  const meta: SemanticMetadata = {};
+  const t = (doc.title + ' ' + (doc.notes || '') + ' ' + (doc.issuingAuthority || '')).toLowerCase();
+
+  if (doc.category === 'academic') {
+    if (t.includes('class 10') || t.includes('10th') || t.includes('see') || t.includes('slc') || t.includes('matric')) {
+      meta.academicTier = 'milestone_school';
+      meta.academicClass = 'Class 10 (SEE / SLC)';
+      if (t.includes('character')) meta.academicDocType = 'character_certificate';
+      else if (t.includes('transcript')) meta.academicDocType = 'transcript';
+      else meta.academicDocType = 'gradesheet';
+    } else if (t.includes('class 12') || t.includes('12th') || t.includes('+2') || t.includes('intermediate') || t.includes('hseb')) {
+      meta.academicTier = 'milestone_school';
+      meta.academicClass = 'Class 12 (+2 / Higher Secondary)';
+      if (t.includes('character')) meta.academicDocType = 'character_certificate';
+      else if (t.includes('transcript')) meta.academicDocType = 'transcript';
+      else meta.academicDocType = 'gradesheet';
+    } else if (t.includes('bachelor') || t.includes('master') || t.includes('degree') || t.includes('transcript') || t.includes('semester') || t.includes('b.e') || t.includes('b.tech') || t.includes('bsc') || t.includes('bba') || t.includes('bbs') || t.includes('mba') || t.includes('phd') || t.includes('university') || t.includes('convocation') || t.includes('provisional')) {
+      meta.academicTier = 'higher_ed';
+      if (t.includes('transcript')) meta.academicDocType = 'transcript';
+      else if (t.includes('degree') || t.includes('convocation')) meta.academicDocType = 'degree_certificate';
+      else if (t.includes('character')) meta.academicDocType = 'character_certificate';
+      else if (t.includes('provisional') || t.includes('equivalence')) meta.academicDocType = 'provisional_certificate';
+      else meta.academicDocType = 'gradesheet';
+    } else if (t.includes('award') || t.includes('olympiad') || t.includes('achievement') || t.includes('merit') || t.includes('scholarship') || t.includes('competition')) {
+      meta.academicTier = 'achievement';
+      meta.academicDocType = 'award';
+    } else if (/class\s*([1-9]|11)\b/.test(t) || /grade\s*([1-9]|11)\b/.test(t)) {
+      meta.academicTier = 'foundational_school';
+      meta.academicDocType = 'gradesheet';
+    } else {
+      meta.academicTier = 'higher_ed';
+      meta.academicDocType = 'gradesheet';
+    }
+  } else if (doc.category === 'health') {
+    if (t.includes('blood')) meta.healthRecordType = 'blood_group';
+    else if (t.includes('vaccin') || t.includes('immun')) meta.healthRecordType = 'vaccination';
+    else if (t.includes('prescription') || t.includes('rx') || t.includes('medication')) meta.healthRecordType = 'prescription';
+    else if (t.includes('discharge') || t.includes('surgery') || t.includes('hospital')) meta.healthRecordType = 'discharge_summary';
+    else if (t.includes('x-ray') || t.includes('mri') || t.includes('ct') || t.includes('ultrasound') || t.includes('scan')) meta.healthRecordType = 'imaging_scan';
+    else if (t.includes('insurance') || t.includes('policy')) meta.healthRecordType = 'insurance';
+    else meta.healthRecordType = 'lab_report';
+  }
+  return meta;
 }
 
 export interface VaultManifest {
@@ -179,16 +266,18 @@ export interface VaultManifest {
   documents: VaultDocument[];
 }
 
-// ── Sovereign Country Codes (Zero Emojis) ──────────────────────────────────────
+// ── Sovereign Country Codes & Flag Emojis (Emoji flag alone) ───────────────────
 export const COUNTRIES_LIST = [
-  { name: 'Nepal', code: 'NP' },
-  { name: 'India', code: 'IN' },
-  { name: 'Bhutan', code: 'BT' },
-  { name: 'United States', code: 'US' },
-  { name: 'United Kingdom', code: 'UK' },
-  { name: 'Canada', code: 'CA' },
-  { name: 'Australia', code: 'AU' },
-  { name: 'Other', code: 'XX' }
+  { name: 'Nepal', code: 'NP', flag: '🇳🇵' },
+  { name: 'India', code: 'IN', flag: '🇮🇳' },
+  { name: 'Bhutan', code: 'BT', flag: '🇧🇹' },
+  { name: 'United States', code: 'US', flag: '🇺🇸' },
+  { name: 'United Kingdom', code: 'GB', flag: '🇬🇧' },
+  { name: 'Canada', code: 'CA', flag: '🇨🇦' },
+  { name: 'Australia', code: 'AU', flag: '🇦🇺' },
+  { name: 'Germany', code: 'DE', flag: '🇩🇪' },
+  { name: 'Japan', code: 'JP', flag: '🇯🇵' },
+  { name: 'Other', code: 'XX', flag: '🌐' }
 ];
 
 export function getCountryCodeBadge(countryName?: string): string {
@@ -202,9 +291,52 @@ export function getCountryCodeBadge(countryName?: string): string {
   return c ? c.code : countryName.substring(0, 3).toUpperCase();
 }
 
-// Backward compatible alias
+// Strict emoji flag alone as per user requirement
 export function getCountryFlag(countryName?: string): string {
-  return getCountryCodeBadge(countryName);
+  if (!countryName) return '🌐';
+  const norm = countryName.trim().toLowerCase();
+  if (norm === 'nepal' || norm === 'np') return '🇳🇵';
+  if (norm === 'india' || norm === 'in') return '🇮🇳';
+  if (norm === 'bhutan' || norm === 'bt') return '🇧🇹';
+  if (norm === 'united states' || norm === 'usa' || norm === 'us' || norm === 'united states of america') return '🇺🇸';
+  if (norm === 'united kingdom' || norm === 'uk' || norm === 'gb') return '🇬🇧';
+  if (norm === 'canada' || norm === 'ca') return '🇨🇦';
+  if (norm === 'australia' || norm === 'au') return '🇦🇺';
+  if (norm === 'germany' || norm === 'de') return '🇩🇪';
+  if (norm === 'japan' || norm === 'jp') return '🇯🇵';
+  if (norm === 'china' || norm === 'cn') return '🇨🇳';
+  if (norm === 'france' || norm === 'fr') return '🇫🇷';
+  const found = COUNTRIES_LIST.find(
+    (item) =>
+      item.name.toLowerCase() === norm ||
+      item.code.toLowerCase() === norm ||
+      norm.includes(item.name.toLowerCase())
+  );
+  if (found?.flag) return found.flag;
+  if (norm.length === 2 && /^[a-z]{2}$/.test(norm)) {
+    return String.fromCodePoint(127397 + norm.charCodeAt(0), 127397 + norm.charCodeAt(1));
+  }
+  return '🌐';
+}
+
+export function normalizeCountry(c?: string): string {
+  if (!c) return '';
+  const s = c.trim().toLowerCase();
+  if (s === 'np' || s === 'nepal') return 'Nepal';
+  if (s === 'in' || s === 'india') return 'India';
+  if (s === 'bt' || s === 'bhutan') return 'Bhutan';
+  if (s === 'us' || s === 'usa' || s === 'united states' || s === 'united states of america') return 'United States';
+  if (s === 'uk' || s === 'gb' || s === 'united kingdom') return 'United Kingdom';
+  if (s === 'ca' || s === 'canada') return 'Canada';
+  if (s === 'au' || s === 'australia') return 'Australia';
+  const found = COUNTRIES_LIST.find((item) => item.code.toLowerCase() === s || item.name.toLowerCase() === s);
+  return found ? found.name : c.trim();
+}
+
+export function isCountryMatch(docCountry?: string, targetCountry?: string): boolean {
+  if (!targetCountry || targetCountry === 'all') return true;
+  if (!docCountry) return false;
+  return normalizeCountry(docCountry).toLowerCase() === normalizeCountry(targetCountry).toLowerCase();
 }
 
 // ── Accurate Bikram Sambat (BS) ⇄ Gregorian (AD) Date Engine ───────────────────
@@ -271,14 +403,24 @@ interface ZoomPanImageViewerProps {
   alt: string;
   label?: string;
   heightClass?: string;
+  mimeType?: string;
+  isPdf?: boolean;
 }
 
 const ZoomPanImageViewer: React.FC<ZoomPanImageViewerProps> = ({
   src,
   alt,
   label,
-  heightClass = 'h-[360px] sm:h-[480px]'
+  heightClass = 'h-[360px] sm:h-[480px]',
+  mimeType,
+  isPdf
 }) => {
+  const isPdfFile = Boolean(
+    isPdf ||
+    mimeType === 'application/pdf' ||
+    (src && (src.includes('application/pdf') || src.toLowerCase().endsWith('.pdf')))
+  );
+
   const [zoom, setZoom] = useState<number>(1);
   const [rotation, setRotation] = useState<number>(0);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -288,13 +430,13 @@ const ZoomPanImageViewer: React.FC<ZoomPanImageViewerProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const handleMouseDown = (e: React.MouseEvent) => {
-    if (zoom <= 1) return;
+    if (isPdfFile || zoom <= 1) return;
     setIsPanning(true);
     setStartPoint({ x: e.clientX - pan.x, y: e.clientY - pan.y });
   };
 
   const handleMouseMove = (e: React.MouseEvent) => {
-    if (!isPanning || zoom <= 1) return;
+    if (isPdfFile || !isPanning || zoom <= 1) return;
     setPan({
       x: e.clientX - startPoint.x,
       y: e.clientY - startPoint.y
@@ -305,13 +447,13 @@ const ZoomPanImageViewer: React.FC<ZoomPanImageViewerProps> = ({
 
   // Touch handlers for mobile pan
   const handleTouchStart = (e: React.TouchEvent) => {
-    if (zoom <= 1 || e.touches.length !== 1) return;
+    if (isPdfFile || zoom <= 1 || e.touches.length !== 1) return;
     setIsPanning(true);
     setStartPoint({ x: e.touches[0].clientX - pan.x, y: e.touches[0].clientY - pan.y });
   };
 
   const handleTouchMove = (e: React.TouchEvent) => {
-    if (!isPanning || zoom <= 1) return;
+    if (isPdfFile || !isPanning || zoom <= 1) return;
     setPan({
       x: e.touches[0].clientX - startPoint.x,
       y: e.touches[0].clientY - startPoint.y
@@ -321,6 +463,7 @@ const ZoomPanImageViewer: React.FC<ZoomPanImageViewerProps> = ({
   const handleTouchEnd = () => setIsPanning(false);
 
   const handleWheel = (e: React.WheelEvent) => {
+    if (isPdfFile) return;
     e.preventDefault();
     const delta = e.deltaY < 0 ? 0.25 : -0.25;
     setZoom((prev) => Math.min(Math.max(1, +(prev + delta).toFixed(2)), 5));
@@ -339,39 +482,56 @@ const ZoomPanImageViewer: React.FC<ZoomPanImageViewerProps> = ({
       {/* Top Floating Controls */}
       <div className="absolute top-3 left-3 right-3 z-20 flex items-center justify-between gap-2 pointer-events-none">
         {label ? (
-          <span className="px-3 py-1 rounded-xl bg-slate-900/85 backdrop-blur-md text-white text-xs font-bold border border-white/10 pointer-events-auto shadow-md">
+          <span className="px-3 py-1 rounded-xl bg-slate-900/85 backdrop-blur-md text-white text-xs font-bold border border-white/10 pointer-events-auto shadow-md flex items-center gap-1.5">
+            {isPdfFile && <FileText className="w-3.5 h-3.5 text-rose-400" />}
             {label}
           </span>
         ) : <div />}
 
         <div className="flex items-center gap-1.5 bg-slate-900/85 backdrop-blur-md p-1.5 rounded-2xl border border-white/10 pointer-events-auto shadow-md">
-          <button
-            type="button"
-            onClick={() => setZoom((prev) => Math.min(prev + 0.25, 5))}
-            className="p-1.5 text-slate-300 hover:text-white hover:bg-white/10 rounded-xl transition cursor-pointer"
-            title="Zoom In (or scroll wheel)"
-          >
-            <ZoomIn className="w-4 h-4" />
-          </button>
-          <span className="text-[11px] font-mono text-slate-300 px-1 font-bold">
-            {Math.round(zoom * 100)}%
-          </span>
-          <button
-            type="button"
-            onClick={() => setZoom((prev) => Math.max(prev - 0.25, 1))}
-            className="p-1.5 text-slate-300 hover:text-white hover:bg-white/10 rounded-xl transition cursor-pointer"
-            title="Zoom Out"
-          >
-            <ZoomOut className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setRotation((prev) => (prev + 90) % 360)}
-            className="p-1.5 text-slate-300 hover:text-white hover:bg-white/10 rounded-xl transition cursor-pointer"
-            title="Rotate 90° Clockwise"
-          >
-            <RotateCw className="w-4 h-4" />
-          </button>
+          {isPdfFile && src && (
+            <a
+              href={src}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-2.5 py-1 text-slate-300 hover:text-white hover:bg-white/10 rounded-xl transition cursor-pointer flex items-center gap-1.5 text-xs font-bold"
+              title="Open PDF in Full Window / Tab"
+            >
+              <ExternalLink className="w-3.5 h-3.5 text-amber-400" />
+              <span className="hidden sm:inline">Open Full</span>
+            </a>
+          )}
+          {!isPdfFile && (
+            <>
+              <button
+                type="button"
+                onClick={() => setZoom((prev) => Math.min(prev + 0.25, 5))}
+                className="p-1.5 text-slate-300 hover:text-white hover:bg-white/10 rounded-xl transition cursor-pointer"
+                title="Zoom In (or scroll wheel)"
+              >
+                <ZoomIn className="w-4 h-4" />
+              </button>
+              <span className="text-[11px] font-mono text-slate-300 px-1 font-bold">
+                {Math.round(zoom * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => setZoom((prev) => Math.max(prev - 0.25, 1))}
+                className="p-1.5 text-slate-300 hover:text-white hover:bg-white/10 rounded-xl transition cursor-pointer"
+                title="Zoom Out"
+              >
+                <ZoomOut className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setRotation((prev) => (prev + 90) % 360)}
+                className="p-1.5 text-slate-300 hover:text-white hover:bg-white/10 rounded-xl transition cursor-pointer"
+                title="Rotate 90° Clockwise"
+              >
+                <RotateCw className="w-4 h-4" />
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={() => setIsFullscreen(!isFullscreen)}
@@ -380,7 +540,7 @@ const ZoomPanImageViewer: React.FC<ZoomPanImageViewerProps> = ({
           >
             {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
           </button>
-          {(zoom > 1 || rotation !== 0 || pan.x !== 0 || pan.y !== 0) && (
+          {!isPdfFile && (zoom > 1 || rotation !== 0 || pan.x !== 0 || pan.y !== 0) && (
             <button
               type="button"
               onClick={handleReset}
@@ -405,10 +565,37 @@ const ZoomPanImageViewer: React.FC<ZoomPanImageViewerProps> = ({
         onTouchEnd={handleTouchEnd}
         onWheel={handleWheel}
         className={`w-full h-full flex items-center justify-center overflow-hidden ${
-          zoom > 1 ? (isPanning ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-default'
+          !isPdfFile && zoom > 1 ? (isPanning ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-default'
         }`}
       >
-        {src ? (
+        {isPdfFile && src ? (
+          <div className="w-full h-full pt-12 pb-2 px-2 bg-slate-900 flex flex-col items-center justify-center relative">
+            <object
+              data={src}
+              type="application/pdf"
+              className="w-full h-full rounded-xl bg-white shadow-xl"
+            >
+              <iframe
+                src={`${src}#toolbar=1&navpanes=1`}
+                title={alt}
+                className="w-full h-full rounded-xl bg-white border-0 shadow-xl"
+              >
+                <div className="flex flex-col items-center justify-center h-full p-6 text-center text-slate-300">
+                  <FileText className="w-12 h-12 text-rose-500 mb-2" />
+                  <p className="text-sm font-semibold mb-2">Decrypted Sovereign PDF Document</p>
+                  <a
+                    href={src}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-2"
+                  >
+                    <ExternalLink className="w-4 h-4" /> Open PDF in Separate Tab
+                  </a>
+                </div>
+              </iframe>
+            </object>
+          </div>
+        ) : src ? (
           <img
             src={src}
             alt={alt}
@@ -425,13 +612,13 @@ const ZoomPanImageViewer: React.FC<ZoomPanImageViewerProps> = ({
         ) : (
           <div className="flex flex-col items-center justify-center text-slate-400 gap-2 p-8 text-center">
             <RefreshCw className="w-8 h-8 animate-spin text-amber-500" />
-            <span className="text-xs font-semibold text-slate-300">Decrypting Sovereign Image Data...</span>
+            <span className="text-xs font-semibold text-slate-300">Decrypting Sovereign Document Data...</span>
           </div>
         )}
       </div>
 
       {/* Bottom Panning Helper Hint */}
-      {zoom > 1 && (
+      {!isPdfFile && zoom > 1 && (
         <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 px-3.5 py-1 rounded-full bg-slate-900/85 backdrop-blur-md text-[10px] text-slate-300 border border-white/10 flex items-center gap-1.5 pointer-events-none shadow-md">
           <Move className="w-3 h-3 text-amber-400" />
           <span>Click &amp; drag or touch to pan across document</span>
@@ -1448,14 +1635,9 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
       if (selectedPersonId && selectedPersonId !== 'all' && doc.personId !== selectedPersonId) {
         return false;
       }
-      // Country filter
+      // Country filter - STRICT segregation so Indian docs NEVER show under Nepal & vice versa
       if (selectedCountry && selectedCountry !== 'all') {
-        const person = manifest.persons.find((p) => p.id === doc.personId);
-        const matchDocCountry = doc.issuingCountry && doc.issuingCountry.toLowerCase() === selectedCountry.toLowerCase();
-        const matchPersonCountry = person?.countries?.some(
-          (c) => c && c.toLowerCase() === selectedCountry.toLowerCase()
-        );
-        if (!matchDocCountry && !matchPersonCountry) {
+        if (!isCountryMatch(doc.issuingCountry, selectedCountry)) {
           return false;
         }
       }
@@ -2087,9 +2269,9 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
           {selectedPersonId !== null && selectedCountry !== null && (
             <>
               <ChevronRight className="w-3.5 h-3.5 text-slate-300" />
-              <span className="font-bold text-amber-900 bg-amber-100 border border-amber-300 px-2.5 py-1 rounded-xl flex items-center gap-1">
+              <span className="font-bold text-amber-900 bg-amber-100 border border-amber-300 px-2.5 py-1 rounded-xl flex items-center gap-1.5">
                 <span>3.</span>
-                <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-bold text-[10px]">{selectedCountry === 'all' ? 'ALL' : getCountryCodeBadge(selectedCountry)}</span>
+                <span className="text-sm">{selectedCountry === 'all' ? '🌐' : getCountryFlag(selectedCountry)}</span>
                 <span>{selectedCountry === 'all' ? 'All Sovereign Records' : selectedCountry}</span>
               </span>
             </>
@@ -2312,10 +2494,10 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
             const docsForMember = manifest?.documents.filter((d) => d.personId === selectedPersonId) || [];
             const countries: string[] = Array.from(
               new Set([
-                ...(member?.countries || []),
-                ...docsForMember.map((d) => d.issuingCountry).filter((c): c is string => Boolean(c))
+                ...(member?.countries || []).map((c) => normalizeCountry(c)),
+                ...docsForMember.map((d) => normalizeCountry(d.issuingCountry)).filter((c): c is string => Boolean(c))
               ])
-            );
+            ).filter(Boolean);
 
             return (
               <>
@@ -2402,7 +2584,7 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
 
                     {/* Specific Countries Cards */}
                     {countries.map((countryName) => {
-                      const count = docsForMember.filter((d) => d.issuingCountry && countryName && d.issuingCountry.toLowerCase() === countryName.toLowerCase()).length;
+                      const count = docsForMember.filter((d) => isCountryMatch(d.issuingCountry, countryName)).length;
                       return (
                         <div
                           key={countryName}
@@ -2410,8 +2592,8 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
                           className="p-5 rounded-3xl cursor-pointer transition-all duration-200 border bg-white hover:bg-slate-50/80 border-slate-200 shadow-sm hover:shadow-md flex flex-col justify-between group"
                         >
                           <div className="flex items-start justify-between">
-                            <div className="w-12 h-12 rounded-2xl bg-amber-50/50 border border-amber-200 flex items-center justify-center font-bold text-amber-900 shadow-2xs">
-                              <span className="text-sm tracking-wider font-mono">[{getCountryCodeBadge(countryName)}]</span>
+                            <div className="w-12 h-12 rounded-2xl bg-amber-50/50 border border-amber-200 flex items-center justify-center text-2xl shadow-2xs">
+                              <span>{getCountryFlag(countryName)}</span>
                             </div>
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">
                               {count > 0 ? `${count} On File` : 'Paperwork'}
@@ -2506,7 +2688,7 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
             </div>
           </div>
 
-          {/* Documents Grid */}
+          {/* Documents Grid / Semantic Section Groups */}
           {filteredDocuments.length === 0 ? (
             <div className="bg-white border border-slate-200 rounded-3xl p-12 text-center space-y-4 shadow-sm max-w-lg mx-auto">
               <div className="w-14 h-14 rounded-2xl bg-amber-50 text-amber-700 mx-auto flex items-center justify-center">
@@ -2526,9 +2708,493 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
                 Upload Document Now
               </button>
             </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" data-media-version={mediaVersion}>
-              {/* Inline Add Document Card */}
+          ) : (() => {
+            const renderCard = (doc: VaultDocument) => {
+              const person = manifest?.persons.find((p) => p.id === doc.personId);
+              const isFlipped = !!flippedCards[doc.id];
+
+              // Resolve active format edition for this card
+              const activeEditionId = selectedEditionByDoc[doc.id] ?? 'original';
+              const isOriginalActive = activeEditionId === 'original' || (!doc.editions || doc.editions.length === 0);
+              const activeEdition = !isOriginalActive ? doc.editions?.find((e) => e.id === activeEditionId) : undefined;
+              const currentLayoutMode = activeEdition ? activeEdition.formatType : doc.layoutMode;
+              const currentMedia = activeEdition ? activeEdition.media : doc.media;
+              const frontMedia = currentMedia.find((m) => m.slot === 'front' || m.slot === 'combined' || m.slot === 'page');
+              const backMedia = currentMedia.find((m) => m.slot === 'back');
+              const sem = inferSemanticMetadata(doc);
+
+              return (
+                <div
+                  key={doc.id}
+                  className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-sm hover:shadow-md transition-all duration-200 flex flex-col justify-between"
+                >
+                  {/* Top Header of Card */}
+                  <div className="p-4 border-b border-slate-100 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] uppercase font-bold tracking-wider text-slate-500 flex items-center gap-1">
+                        <span className="text-sm">{getCountryFlag(doc.issuingCountry)}</span>
+                        <span>{doc.category.toUpperCase()} • {doc.issuingCountry || 'SOVEREIGN'}</span>
+                      </span>
+                      {getAvatarBadge(person)}
+                    </div>
+                    <h3 className="text-sm font-bold text-slate-900 serif-heading line-clamp-1" title={doc.title}>
+                      {doc.title}
+                    </h3>
+                    {/* Semantic Micro-Badges */}
+                    {(() => {
+                      if (doc.category === 'academic') {
+                        const tier = sem.academicTier;
+                        const sub = sem.semesterOrYear || (sem.academicDocType ? sem.academicDocType.replace('_', ' ') : null);
+                        return (
+                          <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                            {sem.academicClass && (
+                              <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-900 border border-blue-200 text-[10px] font-bold font-mono">
+                                {sem.academicClass}
+                              </span>
+                            )}
+                            {tier === 'higher_ed' && (
+                              <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-900 border border-amber-200 text-[10px] font-bold">
+                                {sem.degreeLevel ? `${sem.degreeLevel} Degree` : 'Higher Ed'}
+                              </span>
+                            )}
+                            {tier === 'achievement' && (
+                              <span className="px-2 py-0.5 rounded-md bg-purple-50 text-purple-900 border border-purple-200 text-[10px] font-bold">
+                                Achievement
+                              </span>
+                            )}
+                            {tier === 'foundational_school' && !sem.academicClass && (
+                              <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-semibold">
+                                Foundational
+                              </span>
+                            )}
+                            {sub && (
+                              <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-semibold capitalize font-mono">
+                                {sub}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      }
+                      if (doc.category === 'health' && sem.healthRecordType) {
+                        return (
+                          <div className="flex items-center gap-1.5 pt-0.5">
+                            <span className="px-2 py-0.5 rounded-md bg-rose-50 text-rose-800 border border-rose-200 text-[10px] font-bold capitalize">
+                              {sem.healthRecordType.replace('_', ' ')}
+                            </span>
+                            {sem.bloodGroup && (
+                              <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-900 font-bold text-[10px] font-mono">
+                                {sem.bloodGroup}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      }
+                      return null;
+                    })()}
+                  </div>
+
+                  {/* Format Edition Switcher Strip */}
+                  {doc.editions && doc.editions.length > 0 && (
+                    <div className="px-4 py-1.5 bg-slate-50/70 border-b border-slate-100 flex items-center gap-1.5 overflow-x-auto scrollbar-none">
+                      <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider shrink-0">
+                        Format:
+                      </span>
+                      {/* Original Card button */}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedEditionByDoc((prev) => ({ ...prev, [doc.id]: 'original' }));
+                        }}
+                        className={`px-2 py-0.5 rounded-lg text-[10px] font-bold transition flex items-center gap-1 shrink-0 cursor-pointer ${
+                          isOriginalActive
+                            ? 'bg-amber-100 text-amber-900 border border-amber-300 shadow-2xs'
+                            : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
+                        }`}
+                      >
+                        <Layers className="w-2.5 h-2.5 text-amber-600" />
+                        <span>Original ({doc.layoutMode === 'front_back_separate' ? '3D Card' : 'Master'})</span>
+                      </button>
+
+                      {/* Custom editions */}
+                      {doc.editions.map((ed) => {
+                        const isEdActive = !isOriginalActive && activeEdition?.id === ed.id;
+                        return (
+                          <button
+                            key={ed.id}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedEditionByDoc((prev) => ({ ...prev, [doc.id]: ed.id }));
+                            }}
+                            className={`px-2 py-0.5 rounded-lg text-[10px] font-bold transition flex items-center gap-1 shrink-0 cursor-pointer ${
+                              isEdActive
+                                ? 'bg-amber-100 text-amber-900 border border-amber-300 shadow-2xs'
+                                : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
+                            }`}
+                          >
+                            {ed.fileFormat === 'pdf' ? (
+                              <FileText className="w-2.5 h-2.5 text-red-500" />
+                            ) : (
+                              <Layers className="w-2.5 h-2.5 text-amber-600" />
+                            )}
+                            <span>{ed.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* PDF Password Formula Banner */}
+                  {activeEdition?.passwordHint && (
+                    <div className="px-4 py-1 bg-amber-50/90 border-b border-amber-200/80 flex items-center justify-between gap-1 text-[10px] text-amber-900">
+                      <div className="flex items-center gap-1 truncate">
+                        <Key className="w-2.5 h-2.5 text-amber-600 shrink-0" />
+                        <span className="truncate font-semibold">PDF Pwd: {activeEdition.passwordHint}</span>
+                      </div>
+                      <button
+                        onClick={() => copyToClipboardWithWipe(activeEdition.passwordHint!, 'PDF Password')}
+                        className="underline hover:text-amber-950 font-bold shrink-0 ml-1"
+                      >
+                        Copy
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Card Media Viewport */}
+                  <div className="p-4 flex-1 flex flex-col items-center justify-center bg-slate-50/50">
+                    {currentLayoutMode === 'front_back_separate' ? (
+                      // 3D FLIP CARD VIEW
+                      <div
+                        className="w-full relative cursor-pointer"
+                        style={{ perspective: '1000px', height: '210px' }}
+                        onClick={(e) => toggleCardFlip(doc.id, e)}
+                      >
+                        <div
+                          className="w-full h-full relative transition-transform duration-700 rounded-2xl"
+                          style={{
+                            transformStyle: 'preserve-3d',
+                            transform: isFlipped ? 'rotateY(180deg)' : 'rotateY(0deg)'
+                          }}
+                        >
+                          {/* Front Face */}
+                          <div
+                            className="absolute inset-0 w-full h-full rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-white flex flex-col items-center justify-center"
+                            style={{ backfaceVisibility: 'hidden', WebkitBackfaceVisibility: 'hidden' }}
+                          >
+                            {frontMedia?.previewUrl ? (
+                              <img
+                                src={frontMedia.previewUrl}
+                                alt={frontMedia.label}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 text-xs space-y-1 p-4 text-center">
+                                {frontMedia?.blobUuid ? (
+                                  <>
+                                    <RefreshCw className="w-6 h-6 animate-spin text-amber-600/80 mb-1" />
+                                    <span className="text-[11px] font-semibold text-slate-600">Decrypting on Device...</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <FileText className="w-8 h-8 text-slate-300" />
+                                    <span>{frontMedia?.label || 'Front Scan'}</span>
+                                  </>
+                                )}
+                              </div>
+                            )}
+                            <div className="absolute bottom-2 right-2">
+                              <span className="bg-slate-900/80 text-white text-[10px] px-2 py-0.5 rounded-full backdrop-blur-xs flex items-center gap-1 font-bold">
+                                <RotateCw className="w-2.5 h-2.5" /> Tap to Flip
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Back Face */}
+                          <div
+                            className="absolute inset-0 w-full h-full rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-white flex flex-col items-center justify-center"
+                            style={{
+                              backfaceVisibility: 'hidden',
+                              WebkitBackfaceVisibility: 'hidden',
+                              transform: 'rotateY(180deg)'
+                            }}
+                          >
+                            {backMedia?.previewUrl ? (
+                              <img
+                                src={backMedia.previewUrl}
+                                alt={backMedia.label}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 text-xs space-y-1 p-4 text-center">
+                                {backMedia?.blobUuid ? (
+                                  <>
+                                    <RefreshCw className="w-6 h-6 animate-spin text-amber-600/80 mb-1" />
+                                    <span className="text-[11px] font-semibold text-slate-600">Decrypting on Device...</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <FileText className="w-8 h-8 text-slate-300" />
+                                    <span>{backMedia?.label || 'Back Scan'}</span>
+                                  </>
+                                )}
+                              </div>
+                            )}
+                            <div className="absolute bottom-2 right-2">
+                              <span className="bg-slate-900/80 text-white text-[10px] px-2 py-0.5 rounded-full backdrop-blur-xs flex items-center gap-1 font-bold">
+                                <RotateCw className="w-2.5 h-2.5" /> Flip Front
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    ) : currentLayoutMode === 'front_back_combined' ? (
+                      // COMBINED STITCHED VIEW
+                      <div className="w-full h-[210px] rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-white relative flex items-center justify-center">
+                        {frontMedia?.previewUrl ? (
+                          <img
+                            src={frontMedia.previewUrl}
+                            alt={frontMedia.label}
+                            className="w-full h-full object-contain p-1"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 text-xs space-y-1">
+                            {frontMedia?.blobUuid ? (
+                              <>
+                                <RefreshCw className="w-6 h-6 animate-spin text-amber-600/80 mb-1" />
+                                <span className="text-[11px] font-semibold text-slate-600">Decrypting on Device...</span>
+                              </>
+                            ) : (
+                              <>
+                                <FileText className="w-8 h-8 text-slate-300" />
+                                <span>Stitched Dual-Sided Scan</span>
+                              </>
+                            )}
+                          </div>
+                        )}
+                        <div className="absolute top-2 left-2 bg-slate-900/70 text-white text-[9px] font-bold px-2 py-0.5 rounded-full">
+                          Stitched Front &amp; Back
+                        </div>
+                      </div>
+                    ) : currentLayoutMode === 'multi_page_dossier' || frontMedia?.mimeType === 'application/pdf' ? (
+                      // MULTI-PAGE DOSSIER / PDF VIEW
+                      <div
+                        onClick={() => setViewingDoc(doc)}
+                        className="w-full h-[210px] rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-gradient-to-br from-rose-50/40 via-white to-amber-50/30 relative p-4 flex flex-col justify-between group-hover:border-amber-400 transition cursor-pointer"
+                      >
+                        <div className="w-full flex items-center justify-between">
+                          <span className="bg-rose-100/90 text-rose-800 border border-rose-200 text-[10px] font-bold px-2.5 py-0.5 rounded-full flex items-center gap-1 font-mono shadow-2xs">
+                            <FileText className="w-3 h-3 text-rose-600" />
+                            PDF DOSSIER
+                          </span>
+                          <span className="text-[10px] font-bold text-slate-500 font-mono">
+                            {currentMedia.length} {currentMedia.length === 1 ? 'Page' : 'Pages'}
+                          </span>
+                        </div>
+
+                        <div className="my-auto flex flex-col items-center justify-center text-center py-2">
+                          <div className="w-14 h-14 rounded-2xl bg-white border border-rose-200 text-rose-600 flex items-center justify-center mb-2 shadow-xs group-hover:scale-110 transition-transform">
+                            <FileText className="w-7 h-7" />
+                          </div>
+                          <p className="text-xs font-bold text-slate-900 line-clamp-1 serif-heading max-w-[210px]">
+                            {activeEdition?.label || doc.title}
+                          </p>
+                          <p className="text-[10px] text-slate-500 mt-0.5 font-medium">
+                            {frontMedia?.previewUrl ? 'Decrypted & Available' : 'Encrypted Sovereign Record'}
+                          </p>
+                        </div>
+
+                        <div className="w-full pt-2 border-t border-slate-200/60 flex items-center justify-between text-xs">
+                          <span className="text-amber-800 font-bold group-hover:underline flex items-center gap-1 text-[11px]">
+                            <Eye className="w-3.5 h-3.5" /> Open PDF Dossier
+                          </span>
+                          <span className="text-[10px] bg-white border border-slate-200 text-slate-600 px-2 py-0.5 rounded-md font-mono font-medium">
+                            PDF
+                          </span>
+                        </div>
+                      </div>
+                    ) : (
+                      // FRONT ONLY VIEW
+                      <div className="w-full h-[210px] rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-white relative flex items-center justify-center">
+                        {frontMedia?.previewUrl ? (
+                          <img
+                            src={frontMedia.previewUrl}
+                            alt={frontMedia.label}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 text-xs space-y-1">
+                            {frontMedia?.blobUuid ? (
+                              <>
+                                <RefreshCw className="w-6 h-6 animate-spin text-amber-600/80 mb-1" />
+                                <span className="text-[11px] font-semibold text-slate-600">Decrypting on Device...</span>
+                              </>
+                            ) : (
+                              <>
+                                <FileText className="w-8 h-8 text-slate-300" />
+                                <span>Front Face Document</span>
+                              </>
+                            )}
+                          </div>
+                        )}
+                        <div className="absolute top-2 left-2 bg-slate-900/70 text-white text-[9px] font-bold px-2 py-0.5 rounded-full">
+                          Single Face
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Metadata Chips Bar */}
+                  <div className="p-4 border-t border-slate-100 flex items-center gap-1.5 flex-wrap">
+                    {/* Document Number */}
+                    <button
+                      onClick={() => copyToClipboardWithWipe(doc.documentNumber, 'Document Number')}
+                      className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-mono transition flex items-center gap-1 shadow-2xs group/btn"
+                      title="Click to copy document number (auto-clears in 15s)"
+                    >
+                      <span className="text-[10px] text-slate-500 font-bold">No:</span>
+                      <span className="font-bold">{doc.documentNumber}</span>
+                      <Copy className="w-2.5 h-2.5 text-slate-400 group-hover/btn:text-slate-700" />
+                    </button>
+
+                    {/* Official Issued Date */}
+                    {doc.issuedDate && (
+                      <button
+                        onClick={() => copyToClipboardWithWipe(doc.issuedDate!, 'Issued Date')}
+                        className="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-mono transition flex items-center gap-1 shadow-2xs"
+                        title={
+                          doc.issuedDateConverted
+                            ? `Official Date (${doc.issuedDateCalendar || 'AD'}). Converted: ${doc.issuedDateConverted}`
+                            : 'Issued Date'
+                        }
+                      >
+                        <span className="text-[10px] font-bold text-slate-500">
+                          {doc.issuedDateCalendar || 'ISS'}:
+                        </span>
+                        <span>{doc.issuedDate}</span>
+                        {doc.issuedDateCalendar && (
+                          <span className="text-[9px] px-1 bg-amber-100 text-amber-900 rounded font-bold">
+                            OFF
+                          </span>
+                        )}
+                      </button>
+                    )}
+
+                    {/* Official Expiry Date */}
+                    {doc.expiryDate && (
+                      <button
+                        onClick={() => copyToClipboardWithWipe(doc.expiryDate!, 'Expiry Date')}
+                        className="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-mono transition flex items-center gap-1 shadow-2xs"
+                        title={
+                          doc.expiryDateConverted
+                            ? `Official Date (${doc.expiryDateCalendar || 'AD'}). Converted: ${doc.expiryDateConverted}`
+                            : 'Expiry Date'
+                        }
+                      >
+                        <span className="text-[10px] font-bold text-slate-500">
+                          {doc.expiryDateCalendar || 'EXP'}:
+                        </span>
+                        <span>{doc.expiryDate}</span>
+                        {doc.expiryDateCalendar && (
+                          <span className="text-[9px] px-1 bg-slate-200 text-slate-800 rounded font-bold">
+                            OFF
+                          </span>
+                        )}
+                      </button>
+                    )}
+
+                    {/* Dynamic Custom Fields Micro-Chips */}
+                    {doc.customFields && doc.customFields.map((cf) => (
+                      <button
+                        key={cf.id}
+                        onClick={() => copyToClipboardWithWipe(cf.value, cf.label)}
+                        className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-mono transition flex items-center gap-1 shadow-2xs"
+                        title={`Click to copy ${cf.label}: ${cf.value} (auto-clears in 15s)`}
+                      >
+                        <span className="text-amber-700 font-bold">{cf.label}:</span>
+                        <span className="truncate max-w-[110px]">{cf.value}</span>
+                        <Copy className="w-2.5 h-2.5 text-amber-600 shrink-0" />
+                      </button>
+                    ))}
+
+                    {doc.editions && doc.editions.length > 0 && (
+                      <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold flex items-center gap-1">
+                        <Layers className="w-3 h-3" />
+                        {doc.editions.length} Formats
+                      </span>
+                    )}
+
+                    {doc.previousVersions && doc.previousVersions.length > 0 && (
+                      <span className="px-2 py-0.5 rounded-md bg-yellow-50 text-yellow-800 border border-yellow-200 text-[10px] font-bold flex items-center gap-1">
+                        <History className="w-3 h-3" />
+                        {doc.previousVersions.length} Old
+                      </span>
+                    )}
+
+                    {doc.relatedDocuments && doc.relatedDocuments.length > 0 && (
+                      <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold flex items-center gap-1">
+                        <Paperclip className="w-3 h-3" />
+                        {doc.relatedDocuments.length} Linked
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Card Footer Actions */}
+                  <div className="p-2.5 bg-slate-50/60 border-t border-slate-100 flex items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => {
+                          setViewingDoc(doc);
+                          setDossierPage(1);
+                          setActiveVersionId(null);
+                        }}
+                        className="p-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl transition shadow-2xs hover:shadow-xs"
+                        title="View Full Dossier & Formats"
+                      >
+                        <Eye className="w-4 h-4 text-slate-700" />
+                      </button>
+
+                      <button
+                        onClick={() => setWatermarkDoc(doc)}
+                        className="p-2 bg-white hover:bg-blue-50 text-blue-700 border border-slate-200 hover:border-blue-200 rounded-xl transition shadow-2xs hover:shadow-xs"
+                        title="Watermark & Export Tool"
+                      >
+                        <Sliders className="w-4 h-4 text-blue-600" />
+                      </button>
+
+                      <button
+                        onClick={() => setEditingDoc(doc)}
+                        className="p-2 bg-white hover:bg-amber-50 text-amber-800 border border-slate-200 hover:border-amber-200 rounded-xl transition shadow-2xs hover:shadow-xs"
+                        title="Edit Document Details & Custom Fields"
+                      >
+                        <Edit3 className="w-4 h-4 text-amber-700" />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => setDownloadingDoc(doc)}
+                        className="p-2 bg-white hover:bg-amber-50 text-amber-900 border border-slate-200 hover:border-amber-200 rounded-xl transition shadow-2xs hover:shadow-xs flex items-center gap-1 cursor-pointer"
+                        title="Download Decrypted File (Choose Version & Biometric Verification)"
+                      >
+                        <Download className="w-4 h-4 text-amber-700" />
+                        <Fingerprint className="w-3.5 h-3.5 text-amber-600" />
+                      </button>
+
+                      <button
+                        onClick={() => handleDeleteDocument(doc.id)}
+                        className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl border border-transparent hover:border-red-200 transition"
+                        title="Delete Document (Requires Biometric Re-auth)"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            };
+
+            const inlineAddButton = (
               <button
                 type="button"
                 onClick={() => setIsAddDocOpen(true)}
@@ -2541,439 +3207,335 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
                   Add New Document
                 </h4>
                 <p className="text-xs text-slate-400 mt-1 max-w-[200px]">
-                  Upload dual-sided scan, e-Aadhar PDF, or passport
+                  Upload credential to zero-knowledge vault
                 </p>
               </button>
+            );
 
-              {filteredDocuments.map((doc) => {
-                const person = manifest?.persons.find((p) => p.id === doc.personId);
-                const isFlipped = !!flippedCards[doc.id];
+            // ── ACADEMIC CATEGORY SEMANTIC SUBSECTIONS ───────────────────────
+            if (selectedCategory === 'academic') {
+              const higherEd = filteredDocuments.filter(d => inferSemanticMetadata(d).academicTier === 'higher_ed');
+              const milestone = filteredDocuments.filter(d => inferSemanticMetadata(d).academicTier === 'milestone_school');
+              const achievements = filteredDocuments.filter(d => inferSemanticMetadata(d).academicTier === 'achievement');
+              const foundational = filteredDocuments.filter(d => inferSemanticMetadata(d).academicTier === 'foundational_school');
 
-                // Resolve active format edition for this card
-                const activeEditionId = selectedEditionByDoc[doc.id] ?? 'original';
-                const isOriginalActive = activeEditionId === 'original' || (!doc.editions || doc.editions.length === 0);
-                const activeEdition = !isOriginalActive ? doc.editions?.find((e) => e.id === activeEditionId) : undefined;
-                const currentLayoutMode = activeEdition ? activeEdition.formatType : doc.layoutMode;
-                const currentMedia = activeEdition ? activeEdition.media : doc.media;
-                const frontMedia = currentMedia.find((m) => m.slot === 'front' || m.slot === 'combined' || m.slot === 'page');
-                const backMedia = currentMedia.find((m) => m.slot === 'back');
-
-                return (
-                  <div
-                    key={doc.id}
-                    className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-sm hover:shadow-md transition-all duration-200 flex flex-col justify-between"
-                  >
-                    {/* Top Header of Card */}
-                    <div className="p-4 border-b border-slate-100 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] uppercase font-bold tracking-wider text-slate-500 flex items-center gap-1">
-                          <span>{getCountryFlag(doc.issuingCountry)}</span>
-                          <span>{doc.category.toUpperCase()} • {doc.issuingCountry || 'SOVEREIGN'}</span>
-                        </span>
-                        {getAvatarBadge(person)}
+              return (
+                <div className="space-y-8" data-media-version={mediaVersion}>
+                  {/* Higher Education */}
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+                      <div className="flex items-center gap-2">
+                        <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center font-bold">
+                          <GraduationCap className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <h3 className="text-sm font-bold text-slate-900 serif-heading flex items-center gap-2">
+                            Higher Education &amp; University Degrees
+                            <span className="text-[10px] font-bold font-mono px-2 py-0.5 rounded-full bg-amber-50 text-amber-900 border border-amber-200">
+                              {higherEd.length} {higherEd.length === 1 ? 'Record' : 'Records'}
+                            </span>
+                          </h3>
+                          <p className="text-[11px] text-slate-500">Official transcripts, semester grade sheets, convocation &amp; equivalence certificates</p>
+                        </div>
                       </div>
-                      <h3 className="text-sm font-bold text-slate-900 serif-heading line-clamp-1" title={doc.title}>
-                        {doc.title}
-                      </h3>
+                      <button
+                        onClick={() => setIsAddDocOpen(true)}
+                        className="px-3 py-1 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-xl text-xs font-semibold flex items-center gap-1 transition"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Add Degree
+                      </button>
                     </div>
-
-                    {/* Format Edition Switcher Strip */}
-                    {doc.editions && doc.editions.length > 0 && (
-                      <div className="px-4 py-1.5 bg-slate-50/70 border-b border-slate-100 flex items-center gap-1.5 overflow-x-auto scrollbar-none">
-                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider shrink-0">
-                          Format:
-                        </span>
-                        {/* Original Card button */}
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedEditionByDoc((prev) => ({ ...prev, [doc.id]: 'original' }));
-                          }}
-                          className={`px-2 py-0.5 rounded-lg text-[10px] font-bold transition flex items-center gap-1 shrink-0 cursor-pointer ${
-                            isOriginalActive
-                              ? 'bg-amber-100 text-amber-900 border border-amber-300 shadow-2xs'
-                              : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
-                          }`}
-                        >
-                          <Layers className="w-2.5 h-2.5 text-amber-600" />
-                          <span>Original ({doc.layoutMode === 'front_back_separate' ? '3D Card' : 'Master'})</span>
-                        </button>
-
-                        {/* Custom editions */}
-                        {doc.editions.map((ed) => {
-                          const isEdActive = !isOriginalActive && activeEdition?.id === ed.id;
-                          return (
-                            <button
-                              key={ed.id}
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedEditionByDoc((prev) => ({ ...prev, [doc.id]: ed.id }));
-                              }}
-                              className={`px-2 py-0.5 rounded-lg text-[10px] font-bold transition flex items-center gap-1 shrink-0 cursor-pointer ${
-                                isEdActive
-                                  ? 'bg-amber-100 text-amber-900 border border-amber-300 shadow-2xs'
-                                  : 'bg-white hover:bg-slate-100 text-slate-600 border border-slate-200'
-                              }`}
-                            >
-                              {ed.fileFormat === 'pdf' ? (
-                                <FileText className="w-2.5 h-2.5 text-red-500" />
-                              ) : (
-                                <Layers className="w-2.5 h-2.5 text-amber-600" />
-                              )}
-                              <span>{ed.label}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {/* PDF Password Formula Banner */}
-                    {activeEdition?.passwordHint && (
-                      <div className="px-4 py-1 bg-amber-50/90 border-b border-amber-200/80 flex items-center justify-between gap-1 text-[10px] text-amber-900">
-                        <div className="flex items-center gap-1 truncate">
-                          <Key className="w-2.5 h-2.5 text-amber-600 shrink-0" />
-                          <span className="truncate font-semibold">PDF Pwd: {activeEdition.passwordHint}</span>
-                        </div>
-                        <button
-                          onClick={() => copyToClipboardWithWipe(activeEdition.passwordHint!, 'PDF Password')}
-                          className="underline hover:text-amber-950 font-bold shrink-0 ml-1"
-                        >
-                          Copy
-                        </button>
-                      </div>
-                    )}
-
-                    {/* Card Media Viewport */}
-                    <div className="p-4 flex-1 flex flex-col items-center justify-center bg-slate-50/50">
-                      {currentLayoutMode === 'front_back_separate' ? (
-                        // 3D FLIP CARD VIEW
-                        <div
-                          className="w-full relative cursor-pointer"
-                          style={{ perspective: '1000px', height: '210px' }}
-                          onClick={(e) => toggleCardFlip(doc.id, e)}
-                        >
-                          <div
-                            className="w-full h-full relative transition-transform duration-700 rounded-2xl"
-                            style={{
-                              transformStyle: 'preserve-3d',
-                              transform: isFlipped ? 'rotateY(180deg)' : 'rotateY(0deg)'
-                            }}
-                          >
-                            {/* Front Face */}
-                            <div
-                              className="absolute inset-0 w-full h-full rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-white flex flex-col items-center justify-center"
-                              style={{ backfaceVisibility: 'hidden', WebkitBackfaceVisibility: 'hidden' }}
-                            >
-                              {frontMedia?.previewUrl ? (
-                                <img
-                                  src={frontMedia.previewUrl}
-                                  alt={frontMedia.label}
-                                  className="w-full h-full object-cover"
-                                />
-                              ) : (
-                                <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 text-xs space-y-1 p-4 text-center">
-                                  {frontMedia?.blobUuid ? (
-                                    <>
-                                      <RefreshCw className="w-6 h-6 animate-spin text-amber-600/80 mb-1" />
-                                      <span className="text-[11px] font-semibold text-slate-600">Decrypting on Device...</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <FileText className="w-8 h-8 text-slate-300" />
-                                      <span>{frontMedia?.label || 'Front Scan'}</span>
-                                    </>
-                                  )}
-                                </div>
-                              )}
-                              <div className="absolute bottom-2 right-2">
-                                <span className="bg-slate-900/80 text-white text-[10px] px-2 py-0.5 rounded-full backdrop-blur-xs flex items-center gap-1 font-bold">
-                                  <RotateCw className="w-2.5 h-2.5" /> Tap to Flip
-                                </span>
-                              </div>
-                            </div>
-
-                            {/* Back Face */}
-                            <div
-                              className="absolute inset-0 w-full h-full rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-white flex flex-col items-center justify-center"
-                              style={{
-                                backfaceVisibility: 'hidden',
-                                WebkitBackfaceVisibility: 'hidden',
-                                transform: 'rotateY(180deg)'
-                              }}
-                            >
-                              {backMedia?.previewUrl ? (
-                                <img
-                                  src={backMedia.previewUrl}
-                                  alt={backMedia.label}
-                                  className="w-full h-full object-cover"
-                                />
-                              ) : (
-                                <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 text-xs space-y-1 p-4 text-center">
-                                  {backMedia?.blobUuid ? (
-                                    <>
-                                      <RefreshCw className="w-6 h-6 animate-spin text-amber-600/80 mb-1" />
-                                      <span className="text-[11px] font-semibold text-slate-600">Decrypting on Device...</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <FileText className="w-8 h-8 text-slate-300" />
-                                      <span>{backMedia?.label || 'Back Scan'}</span>
-                                    </>
-                                  )}
-                                </div>
-                              )}
-                              <div className="absolute bottom-2 right-2">
-                                <span className="bg-slate-900/80 text-white text-[10px] px-2 py-0.5 rounded-full backdrop-blur-xs flex items-center gap-1 font-bold">
-                                  <RotateCw className="w-2.5 h-2.5" /> Flip Front
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      ) : currentLayoutMode === 'front_back_combined' ? (
-                        // COMBINED STITCHED VIEW
-                        <div className="w-full h-[210px] rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-white relative flex items-center justify-center">
-                          {frontMedia?.previewUrl ? (
-                            <img
-                              src={frontMedia.previewUrl}
-                              alt={frontMedia.label}
-                              className="w-full h-full object-contain p-1"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 text-xs space-y-1">
-                              {frontMedia?.blobUuid ? (
-                                <>
-                                  <RefreshCw className="w-6 h-6 animate-spin text-amber-600/80 mb-1" />
-                                  <span className="text-[11px] font-semibold text-slate-600">Decrypting on Device...</span>
-                                </>
-                              ) : (
-                                <>
-                                  <FileText className="w-8 h-8 text-slate-300" />
-                                  <span>Stitched Dual-Sided Scan</span>
-                                </>
-                              )}
-                            </div>
-                          )}
-                          <div className="absolute top-2 left-2 bg-slate-900/70 text-white text-[9px] font-bold px-2 py-0.5 rounded-full">
-                            Stitched Front &amp; Back
-                          </div>
-                        </div>
-                      ) : currentLayoutMode === 'multi_page_dossier' ? (
-                        // MULTI-PAGE DOSSIER / PDF VIEW
-                        <div className="w-full h-[210px] rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-white relative p-2 flex flex-col items-center justify-center">
-                          {frontMedia?.previewUrl ? (
-                            <img
-                              src={frontMedia.previewUrl}
-                              alt={frontMedia.label}
-                              className="w-full h-full object-contain"
-                            />
-                          ) : (
-                            <div className="flex flex-col items-center justify-center text-slate-400 text-xs space-y-1">
-                              {frontMedia?.blobUuid ? (
-                                <>
-                                  <RefreshCw className="w-6 h-6 animate-spin text-amber-600/80 mb-1" />
-                                  <span className="text-[11px] font-semibold text-slate-600">Decrypting on Device...</span>
-                                </>
-                              ) : (
-                                <>
-                                  <FileText className="w-12 h-12 text-red-400" />
-                                  <span className="font-semibold text-slate-600">{activeEdition?.label || 'Official PDF Dossier'}</span>
-                                </>
-                              )}
-                            </div>
-                          )}
-                          <div className="absolute top-2 left-2 bg-amber-700/90 text-white text-[9px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
-                            <FileText className="w-2.5 h-2.5" />
-                            PDF Dossier • {currentMedia.length} Pages
-                          </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                      {higherEd.length === 0 ? (
+                        <div className="col-span-full py-4 text-center text-xs text-slate-400 italic bg-slate-50/50 rounded-2xl border border-dashed border-slate-200">
+                          No university or higher education degrees added yet.
                         </div>
                       ) : (
-                        // FRONT ONLY VIEW
-                        <div className="w-full h-[210px] rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-white relative flex items-center justify-center">
-                          {frontMedia?.previewUrl ? (
-                            <img
-                              src={frontMedia.previewUrl}
-                              alt={frontMedia.label}
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 text-xs space-y-1">
-                              {frontMedia?.blobUuid ? (
-                                <>
-                                  <RefreshCw className="w-6 h-6 animate-spin text-amber-600/80 mb-1" />
-                                  <span className="text-[11px] font-semibold text-slate-600">Decrypting on Device...</span>
-                                </>
-                              ) : (
-                                <>
-                                  <FileText className="w-8 h-8 text-slate-300" />
-                                  <span>Single Face Document</span>
-                                </>
-                              )}
-                            </div>
-                          )}
-                          <div className="absolute top-2 left-2 bg-slate-900/70 text-white text-[9px] font-bold px-2 py-0.5 rounded-full">
-                            Single Face
-                          </div>
-                        </div>
+                        higherEd.map(renderCard)
                       )}
-                    </div>
-
-                    {/* Quick-Copy Identity Micro-Chips & Dual Dates */}
-                    <div className="px-4 py-2.5 bg-slate-50/80 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
-                      <button
-                        onClick={() => copyToClipboardWithWipe(doc.documentNumber, 'Document No')}
-                        className="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-mono font-bold transition flex items-center gap-1 shadow-2xs"
-                        title="Click to copy Document No (auto-clears in 15s)"
-                      >
-                        <span>{doc.documentNumber}</span>
-                        <Copy className="w-3 h-3 text-slate-400" />
-                      </button>
-
-                      {/* Official Issued Date with Converted Tooltip */}
-                      {doc.issuedDate && (
-                        <button
-                          onClick={() => copyToClipboardWithWipe(doc.issuedDate!, 'Issued Date')}
-                          className="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-mono transition flex items-center gap-1 shadow-2xs"
-                          title={
-                            doc.issuedDateConverted
-                              ? `Official Date (${doc.issuedDateCalendar || 'AD'}). Converted: ${doc.issuedDateConverted}`
-                              : 'Issued Date'
-                          }
-                        >
-                          <span className="text-[10px] font-bold text-amber-800">
-                            {doc.issuedDateCalendar || 'ISS'}:
-                          </span>
-                          <span>{doc.issuedDate}</span>
-                          {doc.issuedDateCalendar && (
-                            <span className="text-[9px] px-1 bg-amber-100 text-amber-900 rounded font-bold">
-                              OFF
-                            </span>
-                          )}
-                        </button>
-                      )}
-
-                      {/* Official Expiry Date */}
-                      {doc.expiryDate && (
-                        <button
-                          onClick={() => copyToClipboardWithWipe(doc.expiryDate!, 'Expiry Date')}
-                          className="px-2 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-mono transition flex items-center gap-1 shadow-2xs"
-                          title={
-                            doc.expiryDateConverted
-                              ? `Official Date (${doc.expiryDateCalendar || 'AD'}). Converted: ${doc.expiryDateConverted}`
-                              : 'Expiry Date'
-                          }
-                        >
-                          <span className="text-[10px] font-bold text-slate-500">
-                            {doc.expiryDateCalendar || 'EXP'}:
-                          </span>
-                          <span>{doc.expiryDate}</span>
-                          {doc.expiryDateCalendar && (
-                            <span className="text-[9px] px-1 bg-slate-200 text-slate-800 rounded font-bold">
-                              OFF
-                            </span>
-                          )}
-                        </button>
-                      )}
-
-                      {/* Dynamic Custom Fields Micro-Chips */}
-                      {doc.customFields && doc.customFields.map((cf) => (
-                        <button
-                          key={cf.id}
-                          onClick={() => copyToClipboardWithWipe(cf.value, cf.label)}
-                          className="px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[10px] font-mono transition flex items-center gap-1 shadow-2xs"
-                          title={`Click to copy ${cf.label}: ${cf.value} (auto-clears in 15s)`}
-                        >
-                          <span className="text-amber-700 font-bold">{cf.label}:</span>
-                          <span className="truncate max-w-[110px]">{cf.value}</span>
-                          <Copy className="w-2.5 h-2.5 text-amber-600 shrink-0" />
-                        </button>
-                      ))}
-
-                      {doc.editions && doc.editions.length > 0 && (
-                        <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold flex items-center gap-1">
-                          <Layers className="w-3 h-3" />
-                          {doc.editions.length} Formats
-                        </span>
-                      )}
-
-                      {doc.previousVersions && doc.previousVersions.length > 0 && (
-                        <span className="px-2 py-0.5 rounded-md bg-yellow-50 text-yellow-800 border border-yellow-200 text-[10px] font-bold flex items-center gap-1">
-                          <History className="w-3 h-3" />
-                          {doc.previousVersions.length} Old
-                        </span>
-                      )}
-
-                      {doc.relatedDocuments && doc.relatedDocuments.length > 0 && (
-                        <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold flex items-center gap-1">
-                          <Paperclip className="w-3 h-3" />
-                          {doc.relatedDocuments.length} Linked
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Card Footer Actions - Clean Uncluttered Icon Tooltips */}
-                    <div className="p-2.5 bg-slate-50/60 border-t border-slate-100 flex items-center justify-between gap-1.5">
-                      <div className="flex items-center gap-1">
-                        {/* View Dossier */}
-                        <button
-                          onClick={() => {
-                            setViewingDoc(doc);
-                            setDossierPage(1);
-                            setActiveVersionId(null);
-                          }}
-                          className="p-2 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl transition shadow-2xs hover:shadow-xs"
-                          title="View Full Dossier & Formats"
-                        >
-                          <Eye className="w-4 h-4 text-slate-700" />
-                        </button>
-
-                        {/* Watermark & Export Tool */}
-                        <button
-                          onClick={() => setWatermarkDoc(doc)}
-                          className="p-2 bg-white hover:bg-blue-50 text-blue-700 border border-slate-200 hover:border-blue-200 rounded-xl transition shadow-2xs hover:shadow-xs"
-                          title="Watermark & Export Tool"
-                        >
-                          <Sliders className="w-4 h-4 text-blue-600" />
-                        </button>
-
-                        {/* Edit Document Details */}
-                        <button
-                          onClick={() => setEditingDoc(doc)}
-                          className="p-2 bg-white hover:bg-amber-50 text-amber-800 border border-slate-200 hover:border-amber-200 rounded-xl transition shadow-2xs hover:shadow-xs"
-                          title="Edit Document Details & Custom Fields"
-                        >
-                          <Edit3 className="w-4 h-4 text-amber-700" />
-                        </button>
-                      </div>
-
-                      <div className="flex items-center gap-1">
-                        {/* Biometric-Protected Download Button */}
-                        <button
-                          onClick={() => setDownloadingDoc(doc)}
-                          className="p-2 bg-white hover:bg-amber-50 text-amber-900 border border-slate-200 hover:border-amber-200 rounded-xl transition shadow-2xs hover:shadow-xs flex items-center gap-1 cursor-pointer"
-                          title="Download Decrypted File (Choose Version & Biometric Verification)"
-                        >
-                          <Download className="w-4 h-4 text-amber-700" />
-                          <Fingerprint className="w-3.5 h-3.5 text-amber-600" />
-                        </button>
-
-                        {/* Delete Document */}
-                        <button
-                          onClick={() => handleDeleteDocument(doc.id)}
-                          className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl border border-transparent hover:border-red-200 transition"
-                          title="Delete Document (Requires Biometric Re-auth)"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          )}
+
+                  {/* Crucial Board Examinations (Class 10 & 12) */}
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+                      <div className="flex items-center gap-2">
+                        <div className="w-8 h-8 rounded-xl bg-blue-100 text-blue-800 flex items-center justify-center font-bold">
+                          <Award className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <h3 className="text-sm font-bold text-slate-900 serif-heading flex items-center gap-2">
+                            Crucial Board Examinations (Class 10 &amp; 12)
+                            <span className="text-[10px] font-bold font-mono px-2 py-0.5 rounded-full bg-blue-50 text-blue-900 border border-blue-200">
+                              {milestone.length} {milestone.length === 1 ? 'Record' : 'Records'}
+                            </span>
+                          </h3>
+                          <p className="text-[11px] text-slate-500">Secondary (SEE / SLC / 10th) &amp; Higher Secondary (+2 / 12th) marksheets &amp; character certs</p>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => setIsAddDocOpen(true)}
+                        className="px-3 py-1 bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 rounded-xl text-xs font-semibold flex items-center gap-1 transition"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Add Class 10/12
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                      {milestone.length === 0 ? (
+                        <div className="col-span-full py-4 text-center text-xs text-slate-400 italic bg-slate-50/50 rounded-2xl border border-dashed border-slate-200">
+                          No Class 10 (SEE/SLC) or Class 12 (+2) credentials on file.
+                        </div>
+                      ) : (
+                        milestone.map(renderCard)
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Academic Achievements & Honors */}
+                  {achievements.length > 0 && (
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+                        <div className="flex items-center gap-2">
+                          <div className="w-8 h-8 rounded-xl bg-purple-100 text-purple-800 flex items-center justify-center font-bold">
+                            <Sparkles className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <h3 className="text-sm font-bold text-slate-900 serif-heading flex items-center gap-2">
+                              Academic Achievements &amp; Honors
+                              <span className="text-[10px] font-bold font-mono px-2 py-0.5 rounded-full bg-purple-50 text-purple-900 border border-purple-200">
+                                {achievements.length}
+                              </span>
+                            </h3>
+                            <p className="text-[11px] text-slate-500">Competitions, olympiads, scholarships, dean's list &amp; awards</p>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                        {achievements.map(renderCard)}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Foundational Schooling Records (Class 1-9, 11) */}
+                  <div className="space-y-3 pt-2">
+                    <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+                      <div className="flex items-center gap-2">
+                        <div className="w-8 h-8 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center font-bold">
+                          <FolderArchive className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <h3 className="text-sm font-bold text-slate-700 serif-heading flex items-center gap-2">
+                            Foundational Schooling Records (Class 1–9, 11)
+                            <span className="text-[10px] font-bold font-mono px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+                              {foundational.length} Archives
+                            </span>
+                          </h3>
+                          <p className="text-[11px] text-slate-500">Lower section records for simple progress and historical archival</p>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => setIsAddDocOpen(true)}
+                        className="px-3 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded-xl text-xs font-semibold flex items-center gap-1 transition"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Add School Record
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                      {foundational.length === 0 ? (
+                        <div className="col-span-full py-3 text-center text-xs text-slate-400 italic">
+                          No foundational school archives on file.
+                        </div>
+                      ) : (
+                        foundational.map(renderCard)
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            }
+
+            // ── HEALTH CATEGORY SEMANTIC SUBSECTIONS ─────────────────────────
+            if (selectedCategory === 'health') {
+              const vitals = filteredDocuments.filter(d => ['blood_group', 'allergy'].includes(inferSemanticMetadata(d).healthRecordType || ''));
+              const vaccines = filteredDocuments.filter(d => inferSemanticMetadata(d).healthRecordType === 'vaccination');
+              const diagnostics = filteredDocuments.filter(d => ['lab_report', 'imaging_scan'].includes(inferSemanticMetadata(d).healthRecordType || ''));
+              const clinical = filteredDocuments.filter(d => ['prescription', 'discharge_summary', 'insurance'].includes(inferSemanticMetadata(d).healthRecordType || '') || (!['blood_group', 'allergy', 'vaccination', 'lab_report', 'imaging_scan'].includes(inferSemanticMetadata(d).healthRecordType || '')));
+
+              return (
+                <div className="space-y-8" data-media-version={mediaVersion}>
+                  {/* Emergency & Vitals */}
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+                      <div className="flex items-center gap-2">
+                        <div className="w-8 h-8 rounded-xl bg-rose-100 text-rose-800 flex items-center justify-center font-bold">
+                          <HeartPulse className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <h3 className="text-sm font-bold text-slate-900 serif-heading flex items-center gap-2">
+                            Emergency Vitals &amp; Blood Registry
+                            <span className="text-[10px] font-bold font-mono px-2 py-0.5 rounded-full bg-rose-50 text-rose-900 border border-rose-200">
+                              {vitals.length}
+                            </span>
+                          </h3>
+                          <p className="text-[11px] text-slate-500">Blood group verification cards, allergy warnings &amp; critical patient markers</p>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => setIsAddDocOpen(true)}
+                        className="px-3 py-1 bg-rose-50 hover:bg-rose-100 text-rose-900 border border-rose-200 rounded-xl text-xs font-semibold flex items-center gap-1 transition"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Add Medical Card
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                      {vitals.length === 0 ? (
+                        <div className="col-span-full py-4 text-center text-xs text-slate-400 italic bg-slate-50/50 rounded-2xl border border-dashed border-slate-200">
+                          No emergency blood group cards on file.
+                        </div>
+                      ) : (
+                        vitals.map(renderCard)
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Vaccines */}
+                  {vaccines.length > 0 && (
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+                        <div className="flex items-center gap-2">
+                          <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold">
+                            <ShieldCheck className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <h3 className="text-sm font-bold text-slate-900 serif-heading flex items-center gap-2">
+                              Immunization &amp; Vaccine Passports
+                              <span className="text-[10px] font-bold font-mono px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-900 border border-emerald-200">
+                                {vaccines.length}
+                              </span>
+                            </h3>
+                            <p className="text-[11px] text-slate-500">International yellow fever, COVID-19, and childhood immunization registry</p>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                        {vaccines.map(renderCard)}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Diagnostics & Imaging */}
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+                      <div className="flex items-center gap-2">
+                        <div className="w-8 h-8 rounded-xl bg-blue-100 text-blue-800 flex items-center justify-center font-bold">
+                          <Activity className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <h3 className="text-sm font-bold text-slate-900 serif-heading flex items-center gap-2">
+                            Diagnostic Lab Reports &amp; Imaging Scans
+                            <span className="text-[10px] font-bold font-mono px-2 py-0.5 rounded-full bg-blue-50 text-blue-900 border border-blue-200">
+                              {diagnostics.length}
+                            </span>
+                          </h3>
+                          <p className="text-[11px] text-slate-500">Blood tests, metabolic panels, pathology, MRI, X-Ray &amp; ultrasound scans</p>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => setIsAddDocOpen(true)}
+                        className="px-3 py-1 bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 rounded-xl text-xs font-semibold flex items-center gap-1 transition"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Add Lab Report
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                      {diagnostics.length === 0 ? (
+                        <div className="col-span-full py-4 text-center text-xs text-slate-400 italic bg-slate-50/50 rounded-2xl border border-dashed border-slate-200">
+                          No diagnostic lab reports cataloged.
+                        </div>
+                      ) : (
+                        diagnostics.map(renderCard)
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Prescriptions & Clinical */}
+                  {clinical.length > 0 && (
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+                        <div className="flex items-center gap-2">
+                          <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center font-bold">
+                            <Stethoscope className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <h3 className="text-sm font-bold text-slate-900 serif-heading flex items-center gap-2">
+                              Clinical Consultations, Prescriptions &amp; Hospital Records
+                              <span className="text-[10px] font-bold font-mono px-2 py-0.5 rounded-full bg-amber-50 text-amber-900 border border-amber-200">
+                                {clinical.length}
+                              </span>
+                            </h3>
+                            <p className="text-[11px] text-slate-500">Doctor prescriptions, discharge summaries &amp; medical insurance documents</p>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                        {clinical.map(renderCard)}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
+            // ── ALL CATEGORIES GROUPED ───────────────────────────────────────
+            if (selectedCategory === 'all') {
+              return (
+                <div className="space-y-8" data-media-version={mediaVersion}>
+                  {categories.filter(c => c.key !== 'all').map((cat) => {
+                    const catDocs = filteredDocuments.filter(d => d.category === cat.key);
+                    if (catDocs.length === 0) return null;
+                    return (
+                      <div key={cat.key} className="space-y-3">
+                        <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+                          <div className="flex items-center gap-2">
+                            <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-900 border border-amber-200 flex items-center justify-center font-bold">
+                              <cat.icon className="w-4 h-4" />
+                            </div>
+                            <div>
+                              <h3 className="text-sm font-bold text-slate-900 serif-heading flex items-center gap-2">
+                                {cat.label}
+                                <span className="text-[10px] font-bold font-mono px-2 py-0.5 rounded-full bg-slate-100 text-slate-800 border border-slate-200">
+                                  {catDocs.length} {catDocs.length === 1 ? 'Doc' : 'Docs'}
+                                </span>
+                              </h3>
+                            </div>
+                          </div>
+                          <button
+                            onClick={() => setSelectedCategory(cat.key)}
+                            className="text-xs font-semibold text-amber-800 hover:underline"
+                          >
+                            Filter {cat.label} →
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                          {catDocs.map(renderCard)}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            }
+
+            // ── DEFAULT SINGLE CATEGORY (Identity, Travel, Finance, Legal) ──
+            return (
+              <div className="space-y-4" data-media-version={mediaVersion}>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {inlineAddButton}
+                  {filteredDocuments.map(renderCard)}
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -3320,6 +3882,8 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
                             alt={`Page ${dossierPage}`}
                             label={`Page ${dossierPage}`}
                             heightClass="h-[440px] sm:h-[520px]"
+                            mimeType={activeMedia[dossierPage - 1]?.mimeType}
+                            isPdf={Boolean(activeMedia[dossierPage - 1]?.mimeType === 'application/pdf' || activeEd?.fileFormat === 'pdf' || viewingDoc.layoutMode === 'multi_page_dossier')}
                           />
 
                           {/* Thumbnail strip */}
@@ -3440,6 +4004,8 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
                           alt={activeMedia[0]?.label || viewingDoc.title}
                           label={activeMedia[0]?.label || (combinedSlot ? 'Stitched Combined Sheet' : 'Document Face')}
                           heightClass="h-[420px] sm:h-[520px]"
+                          mimeType={activeMedia[0]?.mimeType}
+                          isPdf={Boolean(activeMedia[0]?.mimeType === 'application/pdf' || activeEd?.fileFormat === 'pdf' || viewingDoc.layoutMode === 'multi_page_dossier')}
                         />
                       )}
                     </div>
@@ -3530,6 +4096,7 @@ export const DocumentVault: React.FC<DocumentVaultProps> = ({ authToken }) => {
           authToken={effectiveAuthToken}
           defaultPersonId={selectedPersonId}
           defaultCountry={selectedCountry}
+          defaultCategory={selectedCategory !== 'all' ? (selectedCategory as DocumentCategory) : undefined}
           onClose={() => setIsAddDocOpen(false)}
           onAddDocument={async (newDoc) => {
             if (!masterVaultKey) return;
@@ -4604,6 +5171,7 @@ interface AddDocumentModalProps {
   authToken?: string | null;
   defaultPersonId?: string | null;
   defaultCountry?: string | null;
+  defaultCategory?: DocumentCategory;
   onClose: () => void;
   onAddDocument: (doc: VaultDocument) => void;
 }
@@ -4614,6 +5182,7 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({
   authToken,
   defaultPersonId,
   defaultCountry,
+  defaultCategory,
   onClose,
   onAddDocument
 }) => {
@@ -4621,7 +5190,7 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({
     ? defaultPersonId
     : (manifest.persons[0]?.id || '');
   const [personId, setPersonId] = useState<string>(initialPersonId);
-  const [category, setCategory] = useState<DocumentCategory>('identity');
+  const [category, setCategory] = useState<DocumentCategory>(defaultCategory || 'identity');
   const [title, setTitle] = useState<string>('');
   const [documentNumber, setDocumentNumber] = useState<string>('');
   const initialCountry = (defaultCountry && defaultCountry !== 'all')
@@ -4629,6 +5198,39 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({
     : (manifest.persons.find((p) => p.id === initialPersonId)?.countries?.[0] || 'Nepal');
   const [issuingCountry, setIssuingCountry] = useState<string>(initialCountry);
   const [issuingAuthority, setIssuingAuthority] = useState<string>('');
+
+  // ── ACADEMIC SEMANTIC FORM STATE ──────────────────────────────────────────
+  const [academicTier, setAcademicTier] = useState<AcademicTier>('higher_ed');
+  const [degreeLevel, setDegreeLevel] = useState<string>("Bachelor's");
+  const [programOrMajor, setProgramOrMajor] = useState<string>('');
+  const [universityOrBoard, setUniversityOrBoard] = useState<string>('');
+  const [academicDocType, setAcademicDocType] = useState<string>('transcript');
+  const [semesterOrYear, setSemesterOrYear] = useState<string>('Consolidated Major');
+  const [milestoneClass, setMilestoneClass] = useState<string>('Class 12 (+2 / Higher Secondary)');
+  const [foundationalClass, setFoundationalClass] = useState<string>('Class 8');
+  const [schoolName, setSchoolName] = useState<string>('');
+  const [gpaOrScore, setGpaOrScore] = useState<string>('');
+  const [rollOrSymbolNumber, setRollOrSymbolNumber] = useState<string>('');
+  const [awardTitle, setAwardTitle] = useState<string>('');
+  const [awardingBody, setAwardingBody] = useState<string>('');
+
+  // ── HEALTH SEMANTIC FORM STATE ────────────────────────────────────────────
+  const [healthRecordType, setHealthRecordType] = useState<'blood_group' | 'vaccination' | 'lab_report' | 'prescription' | 'discharge_summary' | 'imaging_scan' | 'insurance'>('lab_report');
+  const [facilityName, setFacilityName] = useState<string>('');
+  const [attendingDoctor, setAttendingDoctor] = useState<string>('');
+  const [diagnosisOrCondition, setDiagnosisOrCondition] = useState<string>('');
+  const [bloodGroup, setBloodGroup] = useState<string>('O+');
+
+  // ── IDENTITY / TRAVEL / FINANCE / LEGAL SEMANTIC FORM STATE ───────────────
+  const [identityType, setIdentityType] = useState<string>('citizenship');
+  const [issuingDistrict, setIssuingDistrict] = useState<string>('');
+  const [travelType, setTravelType] = useState<string>('passport');
+  const [visaType, setVisaType] = useState<string>('tourist');
+  const [entryType, setEntryType] = useState<string>('multiple');
+  const [financeType, setFinanceType] = useState<string>('bank_statement');
+  const [financialInstitution, setFinancialInstitution] = useState<string>('');
+  const [legalType, setLegalType] = useState<string>('property_lalpurja');
+  const [wardOffice, setWardOffice] = useState<string>('');
 
   // Dual Calendar: Issued Date
   const [issuedCalendar, setIssuedCalendar] = useState<'BS' | 'AD'>('AD');
@@ -4660,6 +5262,109 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({
   const [relatedTitle, setRelatedTitle] = useState<string>('');
   const [relatedCategory, setRelatedCategory] = useState<string>('receipt');
   const [relatedFile, setRelatedFile] = useState<File | null>(null);
+
+  // Helper to format file size
+  const formatBytes = (bytes: number): string => {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+  };
+
+  const isFilePdf = (f?: File | null): boolean => {
+    if (!f) return false;
+    return f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf');
+  };
+
+  // Smart Layout Mode Recommendation on Category/Type Change
+  useEffect(() => {
+    if (category === 'academic') {
+      if (academicTier === 'higher_ed' && (academicDocType === 'transcript' || academicDocType === 'gradesheet')) {
+        setLayoutMode('multi_page_dossier');
+      } else if (academicTier === 'higher_ed') {
+        setLayoutMode('front_only');
+      } else if (academicTier === 'milestone_school') {
+        setLayoutMode(academicDocType === 'character_certificate' ? 'front_only' : 'front_back_combined');
+      } else {
+        setLayoutMode('front_only');
+      }
+    } else if (category === 'health') {
+      if (healthRecordType === 'blood_group') {
+        setLayoutMode('front_back_separate');
+      } else if (['lab_report', 'imaging_scan', 'discharge_summary'].includes(healthRecordType)) {
+        setLayoutMode('multi_page_dossier');
+      } else {
+        setLayoutMode('front_only');
+      }
+    } else if (category === 'identity') {
+      setLayoutMode('front_back_separate');
+    } else if (category === 'travel') {
+      setLayoutMode(travelType === 'passport' ? 'front_back_separate' : 'front_only');
+    } else if (category === 'finance') {
+      setLayoutMode('multi_page_dossier');
+    } else if (category === 'legal') {
+      setLayoutMode('front_back_combined');
+    }
+  }, [category, academicTier, academicDocType, healthRecordType, travelType]);
+
+  // Auto-fill Title Helper
+  const handleGenerateTitle = () => {
+    if (category === 'academic') {
+      if (academicTier === 'higher_ed') {
+        const u = universityOrBoard.trim() || 'University';
+        const deg = `${degreeLevel}${programOrMajor.trim() ? ` in ${programOrMajor.trim()}` : ''}`;
+        const typeStr = academicDocType === 'transcript' ? 'Consolidated Transcript'
+          : academicDocType === 'gradesheet' ? `${semesterOrYear} Marksheet`
+          : academicDocType === 'degree_certificate' ? 'Convocation Degree Certificate'
+          : academicDocType === 'character_certificate' ? 'Character Certificate'
+          : 'Provisional Certificate';
+        setTitle(`${u} - ${deg} - ${typeStr}`);
+        if (!issuingAuthority && universityOrBoard.trim()) setIssuingAuthority(universityOrBoard.trim());
+      } else if (academicTier === 'milestone_school') {
+        const b = universityOrBoard.trim() || 'Board Examination';
+        const typeStr = academicDocType === 'character_certificate' ? 'Character Certificate'
+          : academicDocType === 'migration_certificate' ? 'Migration Certificate'
+          : academicDocType === 'provisional_certificate' ? 'Provisional Certificate'
+          : 'Official Grade Sheet';
+        setTitle(`${b} - ${milestoneClass} - ${typeStr}`);
+        if (!issuingAuthority && universityOrBoard.trim()) setIssuingAuthority(universityOrBoard.trim());
+      } else if (academicTier === 'foundational_school') {
+        const s = schoolName.trim() || 'School';
+        setTitle(`${s} - ${foundationalClass} Annual Progress Report`);
+        if (!issuingAuthority && schoolName.trim()) setIssuingAuthority(schoolName.trim());
+      } else if (academicTier === 'achievement') {
+        const a = awardTitle.trim() || 'Academic Achievement';
+        const org = awardingBody.trim() ? ` (${awardingBody.trim()})` : '';
+        setTitle(`${a}${org}`);
+        if (!issuingAuthority && awardingBody.trim()) setIssuingAuthority(awardingBody.trim());
+      }
+    } else if (category === 'health') {
+      const f = facilityName.trim() || 'Hospital/Clinic';
+      const cond = diagnosisOrCondition.trim() || healthRecordType.replace('_', ' ').toUpperCase();
+      if (healthRecordType === 'blood_group') {
+        setTitle(`${f} - Blood Group Verification (${bloodGroup})`);
+      } else {
+        setTitle(`${f} - ${cond}`);
+      }
+      if (!issuingAuthority && facilityName.trim()) setIssuingAuthority(facilityName.trim());
+    } else if (category === 'identity') {
+      const idLabels: Record<string, string> = {
+        citizenship: 'Citizenship Certificate (Nagarikta)',
+        national_id: 'National Identity Card (Rastriya Parichayapatra)',
+        passport: 'Ordinary Republic Passport',
+        driving_license: 'Smart Driving License',
+        voter_id: 'Official Election Voter ID Card',
+        pan_card: 'Permanent Account Number (PAN) Card'
+      };
+      setTitle(idLabels[identityType] || 'Identity Document');
+    } else if (category === 'travel') {
+      setTitle(travelType === 'passport' ? 'International Travel Passport' : travelType === 'visa' ? `${issuingCountry} ${visaType.toUpperCase()} Visa` : 'Travel Credential');
+    } else if (category === 'finance') {
+      const inst = financialInstitution.trim() || 'Bank';
+      setTitle(`${inst} - ${financeType.replace('_', ' ').toUpperCase()}`);
+    } else if (category === 'legal') {
+      setTitle(legalType === 'property_lalpurja' ? 'Land Ownership Registration (Lalpurja)' : 'Civil Legal Record');
+    }
+  };
 
   // Auto-convert dates on change
   const handleIssuedDateChange = (val: string, cal: 'BS' | 'AD') => {
@@ -4735,7 +5440,7 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({
             body: JSON.stringify({
               blobUuid,
               ciphertextBase64: ciphertextB64,
-              mimeType: file.type
+              mimeType: file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg')
             })
           }).catch(() => {});
         }
@@ -4744,7 +5449,7 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({
           slot,
           label,
           pageNumber,
-          mimeType: file.type || 'image/jpeg',
+          mimeType: file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg'),
           blobUuid,
           ciphertextBase64: ciphertextB64,
           ivBase64: ivB64,
@@ -4809,7 +5514,15 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({
         });
       }
 
-      // Preserve primary format so subsequent formats (e.g. stitched scans) do not overwrite the default 3D flip card
+      // Check if any file uploaded is a PDF
+      const hasPdfFile = Boolean(
+        isFilePdf(frontFile) ||
+        isFilePdf(backFile) ||
+        isFilePdf(combinedFile) ||
+        dossierFiles.some(isFilePdf) ||
+        layoutMode === 'multi_page_dossier'
+      );
+
       const primaryLabel =
         layoutMode === 'front_back_separate'
           ? '3D Flip Card (Primary)'
@@ -4823,10 +5536,39 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({
         id: 'ed_primary_' + Math.random().toString(36).substring(2, 9),
         label: primaryLabel,
         formatType: layoutMode,
-        fileFormat: 'jpg',
+        fileFormat: hasPdfFile ? 'pdf' : 'jpg',
         isPrimary: true,
         media: mediaSlots,
         createdAt: new Date().toISOString()
+      };
+
+      // Construct rich semantic metadata
+      const semanticMetadata: SemanticMetadata = {
+        subType: category === 'academic' ? academicDocType : category === 'health' ? healthRecordType : undefined,
+        academicTier: category === 'academic' ? academicTier : undefined,
+        degreeLevel: category === 'academic' && academicTier === 'higher_ed' ? degreeLevel : undefined,
+        programOrMajor: category === 'academic' && academicTier === 'higher_ed' ? programOrMajor.trim() || undefined : undefined,
+        academicClass: category === 'academic'
+          ? (academicTier === 'milestone_school' ? milestoneClass : academicTier === 'foundational_school' ? foundationalClass : undefined)
+          : undefined,
+        semesterOrYear: category === 'academic' && academicTier === 'higher_ed' ? semesterOrYear : undefined,
+        academicDocType: category === 'academic' ? academicDocType : undefined,
+        institutionName: category === 'academic' ? (academicTier === 'higher_ed' ? universityOrBoard.trim() : schoolName.trim()) || undefined : undefined,
+        boardOrUniversity: category === 'academic' ? universityOrBoard.trim() || undefined : undefined,
+        gpaOrScore: category === 'academic' ? gpaOrScore.trim() || undefined : undefined,
+        rollOrSymbolNumber: category === 'academic' ? rollOrSymbolNumber.trim() || undefined : undefined,
+
+        healthRecordType: category === 'health' ? healthRecordType : undefined,
+        facilityName: category === 'health' ? facilityName.trim() || undefined : undefined,
+        attendingDoctor: category === 'health' ? attendingDoctor.trim() || undefined : undefined,
+        diagnosisOrCondition: category === 'health' ? diagnosisOrCondition.trim() || undefined : undefined,
+        bloodGroup: category === 'health' ? bloodGroup : undefined,
+
+        identityType: category === 'identity' ? identityType : undefined,
+        issuingDistrict: category === 'identity' ? issuingDistrict.trim() || undefined : undefined,
+        visaType: category === 'travel' ? visaType : undefined,
+        financialInstitution: category === 'finance' ? financialInstitution.trim() || undefined : undefined,
+        legalType: category === 'legal' ? legalType : undefined
       };
 
       const newDoc: VaultDocument = {
@@ -4835,7 +5577,7 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({
         category,
         title: title.trim(),
         documentNumber: documentNumber.trim(),
-        issuingCountry,
+        issuingCountry: normalizeCountry(issuingCountry),
         issuingAuthority: issuingAuthority.trim() || undefined,
         issuedDate: issuedDate.trim() || undefined,
         issuedDateCalendar: issuedDate.trim() ? issuedCalendar : undefined,
@@ -4851,6 +5593,7 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({
         editions: [primaryEdition],
         customFields: customFields.length > 0 ? customFields : undefined,
         relatedDocuments: relatedDocs.length > 0 ? relatedDocs : undefined,
+        semanticMetadata,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
       };
@@ -4866,17 +5609,61 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-900/50 backdrop-blur-xs animate-fade-in">
       <div className="bg-white border border-slate-200 rounded-3xl shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">
+        {/* Header */}
         <div className="p-5 border-b border-slate-200 flex items-center justify-between">
-          <h2 className="text-base font-bold text-slate-900 serif-heading flex items-center gap-2">
-            <Plus className="w-4 h-4 text-blue-600" />
-            Add Real Document to Zero-Knowledge Vault
-          </h2>
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-center justify-center font-bold">
+              <ShieldCheck className="w-4 h-4 text-amber-700" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-slate-900 serif-heading">
+                Semantic Vault Ingestion Wizard
+              </h2>
+              <p className="text-[11px] text-slate-500">Domain-aware zero-knowledge encryption &amp; cataloging</p>
+            </div>
+          </div>
           <button onClick={onClose} className="p-1.5 text-slate-400 hover:text-slate-800 rounded-xl">
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-4 flex-1">
+          {/* 1. Category Switcher Pills */}
+          <div>
+            <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+              Select Document Category
+            </label>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {[
+                { key: 'academic', label: 'Academic & Degrees', icon: GraduationCap },
+                { key: 'health', label: 'Health & Medical', icon: HeartPulse },
+                { key: 'identity', label: 'Identity & Civil', icon: Shield },
+                { key: 'travel', label: 'Travel & Passports', icon: Plane },
+                { key: 'finance', label: 'Financial & Tax', icon: CreditCard },
+                { key: 'legal', label: 'Property & Legal', icon: Scale },
+              ].map((c) => {
+                const isSelected = category === c.key;
+                const Icon = c.icon;
+                return (
+                  <button
+                    key={c.key}
+                    type="button"
+                    onClick={() => setCategory(c.key as DocumentCategory)}
+                    className={`p-2.5 rounded-2xl border text-left transition flex items-center gap-2 cursor-pointer ${
+                      isSelected
+                        ? 'bg-amber-50/80 border-amber-300 text-amber-950 font-bold shadow-2xs'
+                        : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700 font-medium'
+                    }`}
+                  >
+                    <Icon className={`w-4 h-4 ${isSelected ? 'text-amber-700' : 'text-slate-500'}`} />
+                    <span className="text-xs">{c.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 2. Custodian & Issuing Country */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
@@ -4885,7 +5672,7 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({
               <select
                 value={personId}
                 onChange={(e) => setPersonId(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-blue-500"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-amber-500"
               >
                 {manifest.persons.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -4897,77 +5684,586 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({
 
             <div>
               <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
-                Category
+                Issuing Sovereign Country
               </label>
               <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value as DocumentCategory)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-blue-500"
+                value={issuingCountry}
+                onChange={(e) => setIssuingCountry(e.target.value)}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-amber-500"
               >
-                <option value="identity">Identity &amp; Citizenship</option>
-                <option value="travel">Travel &amp; Passports</option>
-                <option value="finance">Financial &amp; Tax</option>
-                <option value="legal">Property &amp; Legal</option>
-                <option value="academic">Academic &amp; Degrees</option>
-                <option value="health">Health &amp; Medical</option>
+                {COUNTRIES_LIST.filter(c => c.code !== 'XX').map((c) => (
+                  <option key={c.name} value={c.name}>
+                    {c.flag} {c.name} ({c.code})
+                  </option>
+                ))}
+                <option value="Other">🌐 Other Sovereign State</option>
               </select>
             </div>
           </div>
 
+          {/* ════════════════════════════════════════════════════════════════════════
+              3. CATEGORY SPECIFIC SEMANTIC INTELLIGENCE FORMS
+             ════════════════════════════════════════════════════════════════════════ */}
+
+          {/* A. ACADEMIC FORM */}
+          {category === 'academic' && (
+            <div className="p-4 rounded-2xl bg-amber-50/50 border border-amber-200 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-amber-900 flex items-center gap-1.5">
+                  <GraduationCap className="w-4 h-4 text-amber-700" />
+                  Academic Level &amp; Tier Semantics
+                </span>
+                <button
+                  type="button"
+                  onClick={handleGenerateTitle}
+                  className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-[10px] font-bold transition flex items-center gap-1 shadow-2xs"
+                >
+                  <Sparkles className="w-3 h-3" /> Auto-Name Document
+                </button>
+              </div>
+
+              {/* Academic Tier Radios */}
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  { key: 'higher_ed', label: "Higher Education", desc: "Bachelor's, Master's, PhD" },
+                  { key: 'milestone_school', label: "Milestone Classes", desc: "Class 10 (SEE) & Class 12 (+2)" },
+                  { key: 'foundational_school', label: "Foundational School", desc: "Class 1–9, 11 (Simple Archival)" },
+                  { key: 'achievement', label: "Achievements & Honors", desc: "Awards, Olympiads & Certs" }
+                ].map((t) => (
+                  <button
+                    key={t.key}
+                    type="button"
+                    onClick={() => setAcademicTier(t.key as AcademicTier)}
+                    className={`p-2 rounded-xl border text-left transition ${
+                      academicTier === t.key
+                        ? 'bg-amber-100 border-amber-400 text-amber-950 font-bold shadow-2xs'
+                        : 'bg-white hover:bg-amber-50/50 border-amber-200/60 text-slate-700'
+                    }`}
+                  >
+                    <div className="text-xs font-bold">{t.label}</div>
+                    <div className="text-[10px] text-slate-500 font-normal">{t.desc}</div>
+                  </button>
+                ))}
+              </div>
+
+              {/* Sub-form: Higher Education */}
+              {academicTier === 'higher_ed' && (
+                <div className="space-y-3 pt-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Degree Level</label>
+                      <select
+                        value={degreeLevel}
+                        onChange={(e) => setDegreeLevel(e.target.value)}
+                        className="w-full bg-white border border-amber-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800"
+                      >
+                        <option value="Bachelor's">Bachelor's Degree (Undergraduate)</option>
+                        <option value="Master's">Master's Degree (Postgraduate)</option>
+                        <option value="Doctorate / PhD">Doctorate / Ph.D.</option>
+                        <option value="Post-Graduate Diploma">Post-Graduate Diploma (PGD)</option>
+                        <option value="Diploma">Polytechnic / Associate Diploma</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Program / Major / Faculty</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. B.E. Computer Engineering, MBBS, BBA"
+                        value={programOrMajor}
+                        onChange={(e) => setProgramOrMajor(e.target.value)}
+                        className="w-full bg-white border border-amber-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">University / Board / Institution</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Tribhuvan University, Kathmandu University"
+                        value={universityOrBoard}
+                        onChange={(e) => setUniversityOrBoard(e.target.value)}
+                        className="w-full bg-white border border-amber-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Document Sub-Type</label>
+                      <select
+                        value={academicDocType}
+                        onChange={(e) => setAcademicDocType(e.target.value)}
+                        className="w-full bg-white border border-amber-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800 font-semibold"
+                      >
+                        <option value="transcript">Official Consolidated Major Transcript</option>
+                        <option value="gradesheet">Semester / Year-wise Grade Sheet</option>
+                        <option value="degree_certificate">Convocation Degree Certificate (Original Parchment)</option>
+                        <option value="character_certificate">Character / Conduct / Transfer Certificate</option>
+                        <option value="provisional_certificate">Provisional / Equivalence Certificate</option>
+                        <option value="migration_certificate">Migration Certificate</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {academicDocType === 'gradesheet' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-2.5 rounded-xl bg-white border border-amber-200">
+                      <div>
+                        <label className="block text-[10px] font-bold text-amber-900 uppercase mb-1">Semester / Term</label>
+                        <select
+                          value={semesterOrYear}
+                          onChange={(e) => setSemesterOrYear(e.target.value)}
+                          className="w-full bg-amber-50 border border-amber-300 rounded-lg px-2 py-1 text-xs text-slate-800 font-bold"
+                        >
+                          {['Semester 1', 'Semester 2', 'Semester 3', 'Semester 4', 'Semester 5', 'Semester 6', 'Semester 7', 'Semester 8', 'Year 1', 'Year 2', 'Year 3', 'Year 4'].map((s) => (
+                            <option key={s} value={s}>{s}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-amber-900 uppercase mb-1">CGPA / Percentage / Marks</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. 3.82 CGPA or 84.5%"
+                          value={gpaOrScore}
+                          onChange={(e) => setGpaOrScore(e.target.value)}
+                          className="w-full bg-amber-50 border border-amber-300 rounded-lg px-2 py-1 text-xs text-slate-800 font-mono"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Sub-form: Milestone Classes (Class 10 & 12) */}
+              {academicTier === 'milestone_school' && (
+                <div className="space-y-3 pt-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Crucial Milestone Exam</label>
+                      <select
+                        value={milestoneClass}
+                        onChange={(e) => setMilestoneClass(e.target.value)}
+                        className="w-full bg-white border border-amber-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800 font-bold text-amber-900"
+                      >
+                        <option value="Class 10 (SEE / SLC / 10th Board)">Class 10 (SEE / SLC / 10th Board)</option>
+                        <option value="Class 12 (+2 / Higher Secondary / 12th Board)">Class 12 (+2 / Higher Secondary / 12th Board)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Examination Board</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. NEB Nepal, SLC Board, CBSE, ICSE, Cambridge"
+                        value={universityOrBoard}
+                        onChange={(e) => setUniversityOrBoard(e.target.value)}
+                        className="w-full bg-white border border-amber-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">School / College Name</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. St. Xavier's College, Kathmandu"
+                        value={schoolName}
+                        onChange={(e) => setSchoolName(e.target.value)}
+                        className="w-full bg-white border border-amber-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Document Sub-Type</label>
+                      <select
+                        value={academicDocType}
+                        onChange={(e) => setAcademicDocType(e.target.value)}
+                        className="w-full bg-white border border-amber-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800 font-semibold"
+                      >
+                        <option value="gradesheet">Official Grade Sheet / Marksheet</option>
+                        <option value="character_certificate">School Leaving Character Certificate</option>
+                        <option value="provisional_certificate">Provisional / Passing Certificate</option>
+                        <option value="migration_certificate">Migration / Transfer Certificate</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Exam Symbol / Roll Number</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. 0281920A"
+                        value={rollOrSymbolNumber}
+                        onChange={(e) => setRollOrSymbolNumber(e.target.value)}
+                        className="w-full bg-white border border-amber-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">GPA / Score / Division</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. 3.75 GPA (Distinction)"
+                        value={gpaOrScore}
+                        onChange={(e) => setGpaOrScore(e.target.value)}
+                        className="w-full bg-white border border-amber-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800 font-mono"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Sub-form: Foundational Schooling (Simple Record) */}
+              {academicTier === 'foundational_school' && (
+                <div className="space-y-3 pt-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Class / Grade</label>
+                      <select
+                        value={foundationalClass}
+                        onChange={(e) => setFoundationalClass(e.target.value)}
+                        className="w-full bg-white border border-amber-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800 font-bold"
+                      >
+                        {['Class 1', 'Class 2', 'Class 3', 'Class 4', 'Class 5', 'Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 11'].map((c) => (
+                          <option key={c} value={c}>{c}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">School Name</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Laboratory Secondary School"
+                        value={schoolName}
+                        onChange={(e) => setSchoolName(e.target.value)}
+                        className="w-full bg-white border border-amber-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Sub-form: Achievements & Honors */}
+              {academicTier === 'achievement' && (
+                <div className="space-y-3 pt-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Award / Honor Title</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. National Physics Olympiad - Gold Medal"
+                        value={awardTitle}
+                        onChange={(e) => setAwardTitle(e.target.value)}
+                        className="w-full bg-white border border-amber-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Awarding Organization / Institution</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Nepal Physical Society"
+                        value={awardingBody}
+                        onChange={(e) => setAwardingBody(e.target.value)}
+                        className="w-full bg-white border border-amber-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* B. HEALTH FORM */}
+          {category === 'health' && (
+            <div className="p-4 rounded-2xl bg-rose-50/50 border border-rose-200 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-rose-900 flex items-center gap-1.5">
+                  <HeartPulse className="w-4 h-4 text-rose-700" />
+                  Medical &amp; Clinical Semantics
+                </span>
+                <button
+                  type="button"
+                  onClick={handleGenerateTitle}
+                  className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[10px] font-bold transition flex items-center gap-1 shadow-2xs"
+                >
+                  <Sparkles className="w-3 h-3" /> Auto-Name Record
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Health Record Type</label>
+                <select
+                  value={healthRecordType}
+                  onChange={(e) => setHealthRecordType(e.target.value as any)}
+                  className="w-full bg-white border border-rose-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800 font-semibold"
+                >
+                  <option value="blood_group">Emergency &amp; Blood Group Card</option>
+                  <option value="vaccination">Immunization &amp; Vaccine Certificate (COVID, Travel)</option>
+                  <option value="lab_report">Diagnostic Lab Report &amp; Pathology (Blood Panel, Urine)</option>
+                  <option value="imaging_scan">Radiology &amp; Imaging (X-Ray, MRI, CT, Ultrasound)</option>
+                  <option value="prescription">Doctor's Prescription &amp; Clinical Treatment Plan</option>
+                  <option value="discharge_summary">Hospital Discharge &amp; Surgical Summary</option>
+                  <option value="insurance">Health Insurance Policy &amp; Health Cards</option>
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Hospital / Clinic / Laboratory</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Norvic International Hospital, Patan Hospital"
+                    value={facilityName}
+                    onChange={(e) => setFacilityName(e.target.value)}
+                    className="w-full bg-white border border-rose-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Attending Physician / Specialist</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Dr. R. K. Sharma (Cardiologist)"
+                    value={attendingDoctor}
+                    onChange={(e) => setAttendingDoctor(e.target.value)}
+                    className="w-full bg-white border border-rose-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Test Name / Diagnosis / Condition</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Complete Metabolic Panel, Yellow Fever Vaccine"
+                    value={diagnosisOrCondition}
+                    onChange={(e) => setDiagnosisOrCondition(e.target.value)}
+                    className="w-full bg-white border border-rose-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Blood Group (If Vitals / Card)</label>
+                  <select
+                    value={bloodGroup}
+                    onChange={(e) => setBloodGroup(e.target.value)}
+                    className="w-full bg-white border border-rose-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800 font-mono font-bold"
+                  >
+                    {['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-'].map((bg) => (
+                      <option key={bg} value={bg}>{bg}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* C. IDENTITY FORM */}
+          {category === 'identity' && (
+            <div className="p-4 rounded-2xl bg-blue-50/50 border border-blue-200 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-blue-900 flex items-center gap-1.5">
+                  <Shield className="w-4 h-4 text-blue-700" />
+                  Civil Identity Semantics
+                </span>
+                <button
+                  type="button"
+                  onClick={handleGenerateTitle}
+                  className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[10px] font-bold transition flex items-center gap-1 shadow-2xs"
+                >
+                  <Sparkles className="w-3 h-3" /> Auto-Name ID
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Identity Credential Type</label>
+                  <select
+                    value={identityType}
+                    onChange={(e) => setIdentityType(e.target.value)}
+                    className="w-full bg-white border border-blue-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800 font-semibold"
+                  >
+                    <option value="citizenship">Citizenship Certificate (Nagarikta)</option>
+                    <option value="national_id">National Identity Card (NID)</option>
+                    <option value="passport">Passport</option>
+                    <option value="driving_license">Driver's License</option>
+                    <option value="voter_id">Voter ID Card</option>
+                    <option value="pan_card">PAN / Tax ID Card</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Issuing District / Jurisdiction</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. District Administration Office, Kathmandu"
+                    value={issuingDistrict}
+                    onChange={(e) => setIssuingDistrict(e.target.value)}
+                    className="w-full bg-white border border-blue-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* D. TRAVEL FORM */}
+          {category === 'travel' && (
+            <div className="p-4 rounded-2xl bg-sky-50/50 border border-sky-200 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Travel Type</label>
+                  <select
+                    value={travelType}
+                    onChange={(e) => setTravelType(e.target.value)}
+                    className="w-full bg-white border border-sky-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800"
+                  >
+                    <option value="passport">Passport</option>
+                    <option value="visa">Official Visa</option>
+                    <option value="boarding_pass">Boarding Pass / Ticket</option>
+                    <option value="travel_insurance">Travel Medical Insurance</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Visa Type</label>
+                  <select
+                    value={visaType}
+                    onChange={(e) => setVisaType(e.target.value)}
+                    className="w-full bg-white border border-sky-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800"
+                  >
+                    <option value="tourist">Tourist</option>
+                    <option value="student">Student / Academic</option>
+                    <option value="work">Employment / Work</option>
+                    <option value="business">Business</option>
+                    <option value="transit">Transit</option>
+                    <option value="resident">Permanent Resident / PR</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Entry Permission</label>
+                  <select
+                    value={entryType}
+                    onChange={(e) => setEntryType(e.target.value)}
+                    className="w-full bg-white border border-sky-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800"
+                  >
+                    <option value="multiple">Multiple Entry</option>
+                    <option value="single">Single Entry</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* E. FINANCE FORM */}
+          {category === 'finance' && (
+            <div className="p-4 rounded-2xl bg-emerald-50/50 border border-emerald-200 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Finance Sub-Type</label>
+                  <select
+                    value={financeType}
+                    onChange={(e) => setFinanceType(e.target.value)}
+                    className="w-full bg-white border border-emerald-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800"
+                  >
+                    <option value="bank_statement">Bank Statement / Certificate</option>
+                    <option value="tax_return">Tax Clearance / Income Tax Return</option>
+                    <option value="fixed_deposit">Fixed Deposit (FD) Receipt</option>
+                    <option value="property_valuation">Asset / Property Valuation</option>
+                    <option value="salary_slip">Salary Slip / Payroll Summary</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Financial Institution</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Nabil Bank, State Bank of India"
+                    value={financialInstitution}
+                    onChange={(e) => setFinancialInstitution(e.target.value)}
+                    className="w-full bg-white border border-emerald-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* F. LEGAL FORM */}
+          {category === 'legal' && (
+            <div className="p-4 rounded-2xl bg-purple-50/50 border border-purple-200 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Legal Document Type</label>
+                  <select
+                    value={legalType}
+                    onChange={(e) => setLegalType(e.target.value)}
+                    className="w-full bg-white border border-purple-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800"
+                  >
+                    <option value="property_lalpurja">Land Ownership Registration (Lalpurja)</option>
+                    <option value="birth_certificate">Birth Registration Certificate (Janma Darta)</option>
+                    <option value="marriage_certificate">Marriage Registration Certificate (Bibaha Darta)</option>
+                    <option value="police_clearance">Police Clearance Character Certificate</option>
+                    <option value="power_of_attorney">Power of Attorney / Muktiyārnāmā</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-700 uppercase mb-1">Ward / Municipality / Registrar Office</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Kathmandu Metropolitan City Ward 04"
+                    value={wardOffice}
+                    onChange={(e) => setWardOffice(e.target.value)}
+                    className="w-full bg-white border border-purple-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-800"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Document Title & Document Number */}
           <div>
-            <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
-              Document Title
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider">
+                Document Title
+              </label>
+              <button
+                type="button"
+                onClick={handleGenerateTitle}
+                className="text-[11px] font-bold text-amber-700 hover:text-amber-800 flex items-center gap-1"
+              >
+                <Sparkles className="w-3 h-3" /> Re-generate Title from Fields
+              </button>
+            </div>
             <input
               type="text"
               required
-              placeholder="e.g. National Identity Card"
+              placeholder="e.g. Tribhuvan University - Bachelor's in Computer Engineering - Semester 4 Marksheet"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-blue-500"
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-amber-500 font-medium"
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
-                Document Number / Identifier
+                Document Number / Roll / Symbol ID
               </label>
               <input
                 type="text"
                 required
-                placeholder="e.g. PA0829141"
+                placeholder="e.g. 0281920A or PA0829141"
                 value={documentNumber}
                 onChange={(e) => setDocumentNumber(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 font-mono focus:outline-none focus:border-blue-500"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 font-mono focus:outline-none focus:border-amber-500"
               />
             </div>
 
             <div>
               <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
-                Issuing Country
+                Issuing Authority / Agency
               </label>
               <input
                 type="text"
-                placeholder="e.g. Nepal"
-                value={issuingCountry}
-                onChange={(e) => setIssuingCountry(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-blue-500"
+                placeholder="e.g. Examination Controller Office / Ministry"
+                value={issuingAuthority}
+                onChange={(e) => setIssuingAuthority(e.target.value)}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-amber-500"
               />
             </div>
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
-              Issuing Authority / Agency
-            </label>
-            <input
-              type="text"
-              placeholder="e.g. Department of National ID &amp; Civil Registration"
-              value={issuingAuthority}
-              onChange={(e) => setIssuingAuthority(e.target.value)}
-              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-blue-500"
-            />
           </div>
 
           {/* ── DUAL CALENDAR SECTION (Bikram Sambat BS & Gregorian AD) ─────────── */}
@@ -5100,17 +6396,18 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({
                 <Sparkles className="w-3.5 h-3.5 text-amber-600" />
                 Additional Record Fields (Copiable from Dossier)
               </span>
-              <span className="text-[10px] text-slate-500">e.g. Ward, Father's ID, Kitta No</span>
+              <span className="text-[10px] text-slate-500">e.g. Seat No, Credits, Ward</span>
             </div>
 
             {/* Quick Suggestions Shortcuts */}
             <div className="flex flex-wrap gap-1">
               {[
-                { label: "Father's Citizenship No", val: '' },
-                { label: 'Ward No', val: '' },
-                { label: 'Kitta No', val: '' },
-                { label: 'VID No', val: '' },
-                { label: 'Issue District', val: '' }
+                { label: "Exam Seat Number" },
+                { label: "Credit Hours" },
+                { label: "Grading Scale" },
+                { label: "Father's Citizenship No" },
+                { label: "Ward No" },
+                { label: "Issue District" }
               ].map((s) => (
                 <button
                   key={s.label}
@@ -5152,17 +6449,17 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <input
                 type="text"
-                placeholder="Field Name (e.g. Ward No)"
+                placeholder="Field Name (e.g. Seat No)"
                 value={newFieldLabel}
                 onChange={(e) => setNewFieldLabel(e.target.value)}
-                className="w-full bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-blue-500"
+                className="w-full bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-amber-500"
               />
               <input
                 type="text"
-                placeholder="Value (e.g. Ward 04)"
+                placeholder="Value (e.g. 40291B)"
                 value={newFieldValue}
                 onChange={(e) => setNewFieldValue(e.target.value)}
-                className="w-full bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-800 font-mono focus:outline-none focus:border-blue-500"
+                className="w-full bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-800 font-mono focus:outline-none focus:border-amber-500"
               />
               <button
                 type="button"
@@ -5182,89 +6479,120 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({
             <select
               value={layoutMode}
               onChange={(e) => setLayoutMode(e.target.value as LayoutMode)}
-              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-blue-500"
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-amber-500"
             >
+              <option value="multi_page_dossier">Multi-Page Dossier / PDF (Transcripts, Lab Reports, Records)</option>
               <option value="front_back_separate">Dual-Sided (3D Interactive Flip Card)</option>
               <option value="front_back_combined">Single-Sheet Stitched (Combined View)</option>
-              <option value="front_only">Single Face (Front Only)</option>
-              <option value="multi_page_dossier">Multi-Page Dossier / Contracts</option>
+              <option value="front_only">Single Face (Certificates, Degrees, Single Scans)</option>
             </select>
           </div>
 
           {/* ── REAL FILE PICKER UPLOAD REGIONS ───────────────────────────────── */}
           <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
             <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-              <Upload className="w-3.5 h-3.5 text-blue-600" />
-              Upload Document Media Files (Encrypted on Device)
+              <Upload className="w-3.5 h-3.5 text-amber-600" />
+              Upload Document Media Files (Images or PDF Encrypted On Device)
             </span>
 
             {layoutMode === 'front_back_separate' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <label className="block text-[10px] font-bold text-slate-500 uppercase">Front Page Image / Scan</label>
                   <input
                     type="file"
                     accept="image/*,application/pdf"
                     onChange={(e) => setFrontFile(e.target.files?.[0] || null)}
-                    className="w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+                    className="w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-amber-50 file:text-amber-800 hover:file:bg-amber-100"
                   />
-                  {frontFile && <span className="text-[10px] text-emerald-600 font-semibold">Selected: {frontFile.name}</span>}
+                  {frontFile && (
+                    <div className="flex items-center gap-1.5 text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-200">
+                      {isFilePdf(frontFile) && <FileText className="w-3 h-3 text-rose-600" />}
+                      <span>{frontFile.name} ({formatBytes(frontFile.size)})</span>
+                    </div>
+                  )}
                 </div>
 
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <label className="block text-[10px] font-bold text-slate-500 uppercase">Back Page Image / Scan</label>
                   <input
                     type="file"
                     accept="image/*,application/pdf"
                     onChange={(e) => setBackFile(e.target.files?.[0] || null)}
-                    className="w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+                    className="w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-amber-50 file:text-amber-800 hover:file:bg-amber-100"
                   />
-                  {backFile && <span className="text-[10px] text-emerald-600 font-semibold">Selected: {backFile.name}</span>}
+                  {backFile && (
+                    <div className="flex items-center gap-1.5 text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-200">
+                      {isFilePdf(backFile) && <FileText className="w-3 h-3 text-rose-600" />}
+                      <span>{backFile.name} ({formatBytes(backFile.size)})</span>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
 
             {layoutMode === 'front_back_combined' && (
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <label className="block text-[10px] font-bold text-slate-500 uppercase">Stitched Single-Sheet Scan</label>
                 <input
                   type="file"
                   accept="image/*,application/pdf"
                   onChange={(e) => setCombinedFile(e.target.files?.[0] || null)}
-                  className="w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+                  className="w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-amber-50 file:text-amber-800 hover:file:bg-amber-100"
                 />
-                {combinedFile && <span className="text-[10px] text-emerald-600 font-semibold">Selected: {combinedFile.name}</span>}
+                {combinedFile && (
+                  <div className="flex items-center gap-1.5 text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-200">
+                    {isFilePdf(combinedFile) && <FileText className="w-3 h-3 text-rose-600" />}
+                    <span>{combinedFile.name} ({formatBytes(combinedFile.size)})</span>
+                  </div>
+                )}
               </div>
             )}
 
             {layoutMode === 'multi_page_dossier' && (
-              <div className="space-y-1">
-                <label className="block text-[10px] font-bold text-slate-500 uppercase">Upload Dossier Pages (Multiple Images / PDFs)</label>
+              <div className="space-y-1.5">
+                <label className="block text-[10px] font-bold text-slate-500 uppercase">Upload Dossier Pages (Multiple Images or PDF Files)</label>
                 <input
                   type="file"
                   multiple
                   accept="image/*,application/pdf"
                   onChange={(e) => setDossierFiles(Array.from(e.target.files || []))}
-                  className="w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+                  className="w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-amber-50 file:text-amber-800 hover:file:bg-amber-100"
                 />
                 {dossierFiles.length > 0 && (
-                  <span className="text-[10px] text-emerald-600 font-semibold">
-                    {dossierFiles.length} page files selected
-                  </span>
+                  <div className="space-y-1 pt-1">
+                    <span className="text-[10px] text-emerald-700 font-bold">
+                      {dossierFiles.length} file(s) selected:
+                    </span>
+                    <div className="flex flex-wrap gap-1">
+                      {dossierFiles.map((f, i) => (
+                        <span key={i} className="text-[10px] bg-white border border-slate-200 text-slate-700 px-2 py-0.5 rounded-md flex items-center gap-1">
+                          {isFilePdf(f) && <FileText className="w-2.5 h-2.5 text-rose-600" />}
+                          <span className="truncate max-w-[140px]">{f.name}</span>
+                          <span className="text-slate-400">({formatBytes(f.size)})</span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
                 )}
               </div>
             )}
 
             {layoutMode === 'front_only' && (
-              <div className="space-y-1">
-                <label className="block text-[10px] font-bold text-slate-500 uppercase">Front Face Document Scan</label>
+              <div className="space-y-1.5">
+                <label className="block text-[10px] font-bold text-slate-500 uppercase">Front Face Document Scan / PDF</label>
                 <input
                   type="file"
                   accept="image/*,application/pdf"
                   onChange={(e) => setFrontFile(e.target.files?.[0] || null)}
-                  className="w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+                  className="w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-amber-50 file:text-amber-800 hover:file:bg-amber-100"
                 />
-                {frontFile && <span className="text-[10px] text-emerald-600 font-semibold">Selected: {frontFile.name}</span>}
+                {frontFile && (
+                  <div className="flex items-center gap-1.5 text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-lg border border-emerald-200">
+                    {isFilePdf(frontFile) && <FileText className="w-3 h-3 text-rose-600" />}
+                    <span>{frontFile.name} ({formatBytes(frontFile.size)})</span>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -5272,7 +6600,7 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({
           {/* ── LINKED / RELATED SUPPORTING DOCUMENT ─────────────────────────── */}
           <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
             <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-              <Paperclip className="w-3.5 h-3.5 text-blue-600" />
+              <Paperclip className="w-3.5 h-3.5 text-amber-600" />
               Link Supporting Document (Relational Cluster)
             </span>
 
@@ -5280,10 +6608,10 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({
               <div>
                 <input
                   type="text"
-                  placeholder="e.g. Aadhar Enrollment Slip"
+                  placeholder="e.g. Migration Certificate or Fee Receipt"
                   value={relatedTitle}
                   onChange={(e) => setRelatedTitle(e.target.value)}
-                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-500"
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-amber-500"
                 />
               </div>
 
@@ -5291,9 +6619,10 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({
                 <select
                   value={relatedCategory}
                   onChange={(e) => setRelatedCategory(e.target.value)}
-                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-blue-500"
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-amber-500"
                 >
-                  <option value="receipt">Receipt / Slip</option>
+                  <option value="certificate">Official Certificate / Slip</option>
+                  <option value="receipt">Fee / Payment Receipt</option>
                   <option value="legal">Legal Affidavit / Translation</option>
                   <option value="photo">Photo Spec</option>
                   <option value="clearance">Police / Medical Clearance</option>
@@ -5306,7 +6635,7 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({
                 type="file"
                 accept="image/*,application/pdf"
                 onChange={(e) => setRelatedFile(e.target.files?.[0] || null)}
-                className="w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+                className="w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-amber-50 file:text-amber-800 hover:file:bg-amber-100"
               />
             </div>
           </div>
@@ -5321,7 +6650,7 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({
               placeholder="e.g. FIRST4LETTERS + YYYY"
               value={passwordHint}
               onChange={(e) => setPasswordHint(e.target.value)}
-              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 font-mono focus:outline-none focus:border-blue-500"
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 font-mono focus:outline-none focus:border-amber-500"
             />
           </div>
 
@@ -5331,10 +6660,10 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({
             </label>
             <textarea
               rows={2}
-              placeholder="e.g. Original stored in safe #2"
+              placeholder="e.g. Original transcript stored in safe #2, attested by CDO"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-blue-500"
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:border-amber-500"
             />
           </div>
 
@@ -5349,7 +6678,7 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({
             <button
               type="submit"
               disabled={isEncrypting}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition shadow-xs flex items-center gap-1.5"
+              className="px-4 py-2 bg-amber-700 hover:bg-amber-800 text-white rounded-xl text-xs font-bold transition shadow-xs flex items-center gap-1.5"
             >
               {isEncrypting ? (
                 <>
