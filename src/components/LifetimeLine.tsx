@@ -2859,7 +2859,16 @@ const MomentCardBody: React.FC<MomentCardBodyProps> = ({
                   const fileList = Array.from(files);
                   try {
                     const newItems = await Promise.all(
-                      fileList.map((file) => {
+                      fileList.map(async (file) => {
+                        let memoryBlob: File | Blob = file;
+                        try {
+                          if (file.size < 150 * 1024 * 1024) {
+                            const buf = await file.arrayBuffer();
+                            memoryBlob = new File([buf], file.name, { type: getMediaMimeType(file) });
+                          }
+                        } catch {
+                          memoryBlob = file;
+                        }
                         return new Promise<DraftMediaItem>((resolve, reject) => {
                           const reader = new FileReader();
                           reader.onload = (ev) => {
@@ -2869,12 +2878,12 @@ const MomentCardBody: React.FC<MomentCardBodyProps> = ({
                               name: file.name,
                               type: getMediaMimeType(file),
                               base64,
-                              rawFile: file,
+                              rawFile: memoryBlob,
                               size: file.size
                             });
                           };
                           reader.onerror = reject;
-                          reader.readAsDataURL(file);
+                          reader.readAsDataURL(memoryBlob);
                         });
                       })
                     );

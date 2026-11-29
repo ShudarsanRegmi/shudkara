@@ -3,7 +3,8 @@ import {
   X, Camera, Upload, Trash2, ArrowRight, ArrowLeft, Check, Sparkles, 
   Calendar, Eye, Image as ImageIcon, Film,
   Clock, AlertCircle, ChevronLeft, ChevronRight,
-  Files, FileText, Plus, ChevronDown, GripVertical, Save, RefreshCw, Loader2
+  Files, FileText, Plus, ChevronDown, GripVertical, Save, RefreshCw, Loader2,
+  Copy
 } from 'lucide-react';
 import { 
   adToBs, bsToAd, BS_MONTHS, getAvailableBsYears, getMonthDays, 
@@ -139,7 +140,7 @@ export interface DraftMediaItem {
   name: string;
   type: string;
   base64: string;
-  rawFile?: File;
+  rawFile?: File | Blob;
   size?: number;
   previewUrl?: string;
   streamUrl?: string;
@@ -889,7 +890,12 @@ export async function saveMediaToDb(draftId: string, media: DraftMediaItem[]) {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(IDB_STORE_MEDIA, 'readwrite');
       const store = tx.objectStore(IDB_STORE_MEDIA);
-      store.put({ id: `media_${draftId}`, items: media });
+      // Strip rawFile before putting to IndexedDB to prevent structured clone from detaching native Android file descriptor
+      const sanitized = (media || []).map(m => {
+        const { rawFile, ...rest } = m;
+        return rest;
+      });
+      store.put({ id: `media_${draftId}`, items: sanitized });
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
@@ -973,13 +979,24 @@ async function processSelectedFile(file: File): Promise<DraftMediaItem> {
   const mimeType = getMediaMimeType(file);
   const fileId = `media_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
-  // If video: use lightweight object URL for zero-RAM video playback in preview
+  // If video: buffer bytes into in-memory Blob immediately while Android content permission is fresh!
   const isVideo = mimeType.startsWith('video/') || /\.(mp4|mov|webm|mkv|m4v|3gp)($|\?)/i.test(file.name);
   if (isVideo) {
-    const objectUrl = URL.createObjectURL(file);
+    let memoryBlob: File | Blob = file;
+    try {
+      if (file.size < 150 * 1024 * 1024) {
+        const buf = await file.arrayBuffer();
+        memoryBlob = new File([buf], file.name, { type: mimeType.startsWith('video/') ? mimeType : 'video/mp4' });
+      }
+    } catch (readErr) {
+      console.warn('Could not buffer video file into memory, using original handle:', readErr);
+      memoryBlob = file;
+    }
+
+    const objectUrl = URL.createObjectURL(memoryBlob);
     let thumbnailBase64 = '';
     try {
-      thumbnailBase64 = await generateVideoThumbnail(file);
+      thumbnailBase64 = await generateVideoThumbnail(memoryBlob);
     } catch (e) {
       console.warn('Could not generate video thumbnail:', e);
     }
@@ -988,7 +1005,7 @@ async function processSelectedFile(file: File): Promise<DraftMediaItem> {
       name: file.name,
       type: mimeType.startsWith('video/') ? mimeType : 'video/mp4',
       base64: objectUrl,
-      rawFile: file,
+      rawFile: memoryBlob,
       size: file.size,
       thumbnailUrl: thumbnailBase64 || undefined,
       thumbnailBase64: thumbnailBase64 || undefined,
@@ -1317,6 +1334,15 @@ export const TimelineWizardModal: React.FC<TimelineWizardModalProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Diagnostic Upload Error Modal (shows exact error and lets user copy on mobile)
+  const [errorModalItem, setErrorModalItem] = useState<{
+    fileName: string;
+    fileId?: string;
+    diagnostic: string;
+    timestamp: string;
+  } | null>(null);
+  const [copiedDiagnostic, setCopiedDiagnostic] = useState(false);
+
   // ── Real-Time Eager Upload Trigger ────────────────────────────────────
   const triggerBackgroundUpload = (mediaItem: DraftMediaItem, fileId: string) => {
     if (!mediaItem || !fileId) return;
@@ -1342,6 +1368,13 @@ export const TimelineWizardModal: React.FC<TimelineWizardModalProps> = ({
       console.warn(`Eager upload failed for ${mediaItem.name}:`, err);
       const diagnostic = (err as any)?.diagnostic || (err?.stack ? `${err.message}\n\nStack:\n${err.stack}` : (err?.message || String(err)));
       setSelectedFiles(prev => prev.map(f => f.id === fileId ? { ...f, uploadStatus: 'error', uploadError: diagnostic } : f));
+      // Automatically open the diagnostic report so mobile user can see & copy exact cause
+      setErrorModalItem({
+        fileName: mediaItem.name,
+        fileId: fileId,
+        diagnostic,
+        timestamp: new Date().toLocaleTimeString()
+      });
     });
   };
 
@@ -2311,14 +2344,32 @@ export const TimelineWizardModal: React.FC<TimelineWizardModalProps> = ({
                             </span>
                           )}
                           {file.uploadStatus === 'error' && (
-                            <button
-                              type="button"
-                              onClick={(e) => { e.stopPropagation(); if (file.id) triggerBackgroundUpload(file, file.id); }}
-                              className="px-1.5 py-0.5 bg-red-600 hover:bg-red-700 active:bg-red-800 text-white text-[9px] font-bold rounded flex items-center gap-1 shadow cursor-pointer"
-                              title={file.uploadError || 'Upload failed, tap to retry'}
-                            >
-                              <RefreshCw className="w-2.5 h-2.5" /> Retry
-                            </button>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setErrorModalItem({
+                                    fileName: file.name,
+                                    fileId: file.id,
+                                    diagnostic: file.uploadError || 'No error details recorded for this file',
+                                    timestamp: new Date().toLocaleTimeString()
+                                  });
+                                }}
+                                className="px-1.5 py-0.5 bg-amber-600 hover:bg-amber-700 active:bg-amber-800 text-white text-[9px] font-bold rounded flex items-center gap-0.5 shadow cursor-pointer"
+                                title="Tap to view and copy error diagnostic"
+                              >
+                                <AlertCircle className="w-2.5 h-2.5" /> Error
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); if (file.id) triggerBackgroundUpload(file, file.id); }}
+                                className="px-1.5 py-0.5 bg-red-600 hover:bg-red-700 active:bg-red-800 text-white text-[9px] font-bold rounded flex items-center gap-1 shadow cursor-pointer"
+                                title={file.uploadError || 'Upload failed, tap to retry'}
+                              >
+                                <RefreshCw className="w-2.5 h-2.5" /> Retry
+                              </button>
+                            </div>
                           )}
                           {file.type.startsWith('video/') && (
                             <span className="px-1.5 py-0.5 bg-red-600/90 text-white text-[9px] font-bold rounded uppercase">
@@ -2774,6 +2825,121 @@ export const TimelineWizardModal: React.FC<TimelineWizardModalProps> = ({
           onRefresh={refreshWizardTagPool}
           authToken={authToken}
         />
+      )}
+
+      {/* ── Diagnostic Upload Error Modal (Inspect & Copy on Mobile) ── */}
+      {errorModalItem && (
+        <div 
+          onClick={() => setErrorModalItem(null)}
+          className="fixed inset-0 z-[9999] bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200"
+        >
+          <div 
+            onClick={e => e.stopPropagation()}
+            className="bg-slate-900 border border-red-500/40 rounded-2xl max-w-lg w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden"
+          >
+            {/* Modal Header */}
+            <div className="p-3.5 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-red-500/20 text-red-400 flex items-center justify-center shrink-0">
+                  <AlertCircle className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
+                    Upload Diagnostic Report
+                    <span className="text-[10px] font-normal text-slate-400">({errorModalItem.timestamp})</span>
+                  </h3>
+                  <p className="text-[11px] text-slate-400 truncate max-w-[220px] sm:max-w-[340px]">
+                    {errorModalItem.fileName}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setErrorModalItem(null)}
+                className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Copy Action Banner */}
+            <div className="p-3 bg-red-950/40 border-b border-red-900/40 flex items-center justify-between gap-2">
+              <span className="text-xs text-red-200 font-medium">
+                Tap to copy error report:
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const reportText = `=== SHUDKARA VIDEO UPLOAD DIAGNOSTIC ===\nFile: ${errorModalItem.fileName}\nTimestamp: ${errorModalItem.timestamp}\n\n${errorModalItem.diagnostic}`;
+                  if (navigator.clipboard && navigator.clipboard.writeText) {
+                    navigator.clipboard.writeText(reportText).catch(() => {});
+                  } else {
+                    const ta = document.createElement('textarea');
+                    ta.value = reportText;
+                    document.body.appendChild(ta);
+                    ta.select();
+                    document.execCommand('copy');
+                    document.body.removeChild(ta);
+                  }
+                  if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+                    navigator.vibrate?.(50);
+                  }
+                  setCopiedDiagnostic(true);
+                  setTimeout(() => setCopiedDiagnostic(false), 3000);
+                }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow transition active:scale-95 cursor-pointer shrink-0 ${
+                  copiedDiagnostic 
+                    ? 'bg-emerald-600 text-white' 
+                    : 'bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white'
+                }`}
+              >
+                {copiedDiagnostic ? (
+                  <>
+                    <Check className="w-4 h-4" /> Copied!
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4" /> Copy Error
+                  </>
+                )}
+              </button>
+            </div>
+
+            {/* Selectable / Scrollable Diagnostic Log Box */}
+            <div className="p-3 overflow-y-auto flex-1 font-mono text-[11px] leading-relaxed text-slate-300 bg-black/60 select-all space-y-2 max-h-[50vh]">
+              <pre className="whitespace-pre-wrap break-all select-all font-mono">
+                {errorModalItem.diagnostic}
+              </pre>
+            </div>
+
+            {/* Footer Actions */}
+            <div className="p-3 bg-slate-950 border-t border-slate-800 flex items-center justify-end gap-2">
+              {errorModalItem.fileId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fileId = errorModalItem.fileId;
+                    const f = selectedFiles.find(item => item.id === fileId);
+                    setErrorModalItem(null);
+                    if (f && fileId) {
+                      triggerBackgroundUpload(f, fileId);
+                    }
+                  }}
+                  className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 active:bg-slate-600 text-slate-200 text-xs font-bold rounded-xl flex items-center gap-1 transition"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> Retry Upload
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setErrorModalItem(null)}
+                className="px-4 py-1.5 bg-slate-700 hover:bg-slate-600 text-white text-xs font-bold rounded-xl transition"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
     </div>
