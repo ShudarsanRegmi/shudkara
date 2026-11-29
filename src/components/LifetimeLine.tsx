@@ -938,7 +938,7 @@ export const LifetimeLine: React.FC<LifetimeLineProps> = ({ authToken }) => {
     const initRes = await fetch(`/api/timeline/${postId}/media/init-upload`, {
       method: 'POST',
       headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ name: file.name, type: mimeType, size })
+      body: JSON.stringify({ name: file.name, type: mimeType, size, origin: window.location.origin })
     });
 
     if (!initRes.ok) {
@@ -997,16 +997,12 @@ export const LifetimeLine: React.FC<LifetimeLineProps> = ({ authToken }) => {
       }
     }
 
-    if (!driveFileId) {
-      throw new Error(`Upload of "${file.name}" completed but Google Drive did not return a file ID`);
-    }
-
     // Step 3: Notify server — it sets public permissions and records metadata
     onProgress?.(97, `Finalizing ${file.name}...`);
     const finalizeRes = await fetch(`/api/timeline/${postId}/media/finalize`, {
       method: 'POST',
       headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ uploadId, fileId: driveFileId, thumbnailBase64: (file as any).thumbnailBase64 || undefined })
+      body: JSON.stringify({ uploadId, fileId: driveFileId || undefined, thumbnailBase64: (file as any).thumbnailBase64 || undefined })
     });
 
     if (!finalizeRes.ok) {
