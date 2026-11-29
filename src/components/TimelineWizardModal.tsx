@@ -273,6 +273,9 @@ export function readBlobChunk(blob: Blob): Promise<ArrayBuffer> {
   });
 }
 
+// In-memory media blob cache indexed by item.id to survive React state updates and draft saves
+export const activeMediaBlobs = new Map<string, Blob>();
+
 /**
  * Direct-to-Drive Upload with Full Diagnostics:
  * Captures granular stage-by-stage diagnostics so that any mobile failure
@@ -296,14 +299,22 @@ export async function uploadMediaItemEagerly(
     };
   }
 
-  // 1. Obtain raw Blob/File — prefer rawFile to avoid any base64 overhead
+  // 1. Obtain raw Blob/File — check rawFile, activeMediaBlobs map, or convert from data
   let blob: Blob;
   try {
+    const cachedBlob = item.id ? activeMediaBlobs.get(item.id) : undefined;
     if (item.rawFile instanceof Blob) {
       blob = item.rawFile;
+    } else if (cachedBlob instanceof Blob) {
+      blob = cachedBlob;
     } else if (item.base64 && item.base64.startsWith('blob:')) {
-      const res = await fetch(item.base64);
-      blob = await res.blob();
+      try {
+        const res = await fetch(item.base64);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        blob = await res.blob();
+      } catch {
+        throw new Error(`File was loaded from a previous session, but its memory was cleared when the browser was closed. Please tap the (X) button to remove "${item.name}" and select it again.`);
+      }
     } else if (item.base64 && item.base64.startsWith('data:')) {
       const res = await fetch(item.base64);
       blob = await res.blob();
@@ -314,7 +325,7 @@ export async function uploadMediaItemEagerly(
       for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
       blob = new Blob([bytes], { type: item.type || 'image/jpeg' });
     } else {
-      throw new Error('No media file data or blob found to upload');
+      throw new Error(`No file data found for "${item.name}". Please tap (X) and select it again.`);
     }
   } catch (blobErr: any) {
     throw new DiagnosticUploadError(
@@ -994,6 +1005,7 @@ async function processSelectedFile(file: File): Promise<DraftMediaItem> {
     }
 
     const objectUrl = URL.createObjectURL(memoryBlob);
+    activeMediaBlobs.set(fileId, memoryBlob);
     let thumbnailBase64 = '';
     try {
       thumbnailBase64 = await generateVideoThumbnail(memoryBlob);
@@ -1407,10 +1419,18 @@ export const TimelineWizardModal: React.FC<TimelineWizardModalProps> = ({
         }
         setLastSavedTime(new Date(fullDraft.updatedAt || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
 
-        // Eagerly upload any un-staged media
+        // Eagerly upload any un-staged media that has active in-memory data
         media.forEach(item => {
           if (item && item.id && item.uploadStatus !== 'uploaded') {
-            triggerBackgroundUpload(item, item.id);
+            const hasData = (item.rawFile instanceof Blob)
+              || activeMediaBlobs.has(item.id)
+              || (item.base64 && !item.base64.startsWith('blob:'));
+            if (hasData) {
+              triggerBackgroundUpload(item, item.id);
+            } else {
+              item.uploadStatus = 'error';
+              item.uploadError = `File "${item.name}" was from a previous session and its temporary data expired. Tap (X) to remove and select it again.`;
+            }
           }
         });
       } else {
@@ -1703,6 +1723,8 @@ export const TimelineWizardModal: React.FC<TimelineWizardModalProps> = ({
   };
 
   const handleRemoveFile = (index: number) => {
+    const item = selectedFiles[index];
+    if (item?.id) activeMediaBlobs.delete(item.id);
     setSelectedFiles(prev => prev.filter((_, i) => i !== index));
     if (previewMediaIndex === index) setPreviewMediaIndex(null);
   };
