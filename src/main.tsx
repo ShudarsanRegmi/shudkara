@@ -19,13 +19,16 @@ if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js')
       .then((reg) => {
         console.log('ServiceWorker registered with scope:', reg.scope)
+        // Check for updates on startup
+        reg.update().catch(() => {});
         // Check for updates periodically
         reg.addEventListener('updatefound', () => {
           const newWorker = reg.installing
           if (newWorker) {
             newWorker.addEventListener('statechange', () => {
               if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                console.log('New content available; will be used when tabs are reloaded.')
+                console.log('New content available; activating new service worker.')
+                newWorker.postMessage({ type: 'SKIP_WAITING' });
               }
             })
           }
@@ -35,5 +38,9 @@ if ('serviceWorker' in navigator) {
         console.error('ServiceWorker registration failed:', err)
       })
   })
+
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    window.location.reload();
+  });
 }
 
